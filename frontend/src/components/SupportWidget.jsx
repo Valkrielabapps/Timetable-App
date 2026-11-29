@@ -492,7 +492,10 @@ function ActionCard({ card, onConfirm, onCancel, onUndo, onShow }) {
   const { state, result } = card
   const changes = card.changes || []
   return (
-    <div className="mt-2 rounded-lg border border-slate-300 bg-white p-3 text-sm" data-testid="sam-action">
+    <div
+      className={`mt-2 rounded-lg border bg-white p-3 text-sm ${card.danger ? 'border-red-300' : 'border-slate-300'}`}
+      data-testid="sam-action"
+    >
       <p className="font-medium text-slate-900">{card.title}</p>
       <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-slate-700">
         {changes.slice(0, 8).map((c, k) => (
@@ -515,9 +518,11 @@ function ActionCard({ card, onConfirm, onCancel, onUndo, onShow }) {
             type="button"
             onClick={onConfirm}
             disabled={state === 'working'}
-            className="rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-700 disabled:opacity-50"
+            className={`rounded-md px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 ${
+              card.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-neutral-900 hover:bg-neutral-700'
+            }`}
           >
-            {state === 'working' ? 'Working…' : 'Confirm'}
+            {state === 'working' ? 'Working…' : card.danger ? 'Delete' : 'Confirm'}
           </button>
           <button
             type="button"

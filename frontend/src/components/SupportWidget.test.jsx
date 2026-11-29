@@ -209,4 +209,16 @@ describe('SupportWidget', () => {
     expect(await screen.findByText('That was a while ago. Ask Sam again and confirm the new one.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled()
   })
+
+  it('marks a delete in red and names the button Delete', async () => {
+    api.askSam.mockResolvedValue({ reply: 'Check it.', ticket: null, actions: [{ token: 't', title: 'Delete 1 teacher', changes: ['Delete Ravi'], warnings: ["This can't be undone."], danger: true, undoable: false }] })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'delete ravi' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByTestId('sam-action')
+    expect(screen.getByRole('button', { name: 'Delete' })).toHaveClass('bg-red-600')
+    expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument()
+    expect(screen.getByText("This can't be undone.")).toBeInTheDocument()
+  })
 })

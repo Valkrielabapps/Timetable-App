@@ -76,12 +76,21 @@ def read_token(token: str, school_id: int, user_id: int) -> tuple[str, dict]:
 
 
 def _proposal(kind: str, school: School, user: User, data: dict, title: str, changes: list[str],
-              warnings: list[str] | None = None, undoable: bool = True) -> dict:
+              warnings: list[str] | None = None, undoable: bool = True, danger: bool = False) -> dict:
+    """`danger`: deletes and the like - the card's button says so in red, and
+    says it can't be undone."""
     return {
         "token": _sign(kind, school.id, user.id, data, PROPOSAL_MINUTES),
         "kind": kind, "title": title, "changes": changes[:60],
         "more": max(0, len(changes) - 60), "warnings": (warnings or [])[:20], "undoable": undoable,
+        "danger": danger,
     }
+
+
+# Later batches register their own executors and undo steps here
+# (app/services/sam_actions_more.py).
+EXTRA_EXECUTE: dict = {}
+EXTRA_UNDO: dict = {}
 
 
 # --- finding things by the names people use ----------------------------------
@@ -722,6 +731,8 @@ def execute(db: Session, school: School, user: User, kind: str, data: dict) -> d
     from app.schemas.timetable_structure import TimetableStructure
 
     sid, uid = school.id, user.id
+    if kind in EXTRA_EXECUTE:
+        return EXTRA_EXECUTE[kind](db, school, user, data)
 
     def undo(op, **d):
         return _sign("undo", sid, uid, {"op": op, **d}, UNDO_MINUTES)
@@ -864,6 +875,8 @@ def undo(db: Session, school: School, user: User, data: dict) -> dict:
     from app.schemas.teacher import TeacherUpdate
 
     op, sid = data.get("op"), school.id
+    if op in EXTRA_UNDO:
+        return EXTRA_UNDO[op](db, school, user, data)
     failed: list[str] = []
 
     def delete_all(ids, model, handler, what):
@@ -923,3 +936,12 @@ def undo(db: Session, school: School, user: User, data: dict) -> dict:
         db.commit()
         return _done("Undone: the plans are back as they were.", [], None, {"tab": "entry", "subView": "plan"})
     raise HTTPException(status_code=400, detail="That can't be undone.")
+
+
+def undo_token(school: School, user: User, op: str, **data) -> str:
+    return _sign("undo", school.id, user.id, {"op": op, **data}, UNDO_MINUTES)
+
+
+# The second batch registers itself into BUILDERS, TOOL_SPECS and the EXTRA_
+# tables; imported last, once everything above exists.
+from app.services import sam_actions_more  # noqa: E402,F401

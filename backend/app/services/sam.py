@@ -235,7 +235,7 @@ def list_rules(db: Session, school: School, args: dict) -> dict:
     return {
         "count": len(rules),
         "rules": [
-            {"rule": (r.description or r.type)[:200], "kind": "must" if r.is_hard else "preference"}
+            {"id": r.id, "rule": (r.description or r.type)[:200], "kind": "must" if r.is_hard else "preference"}
             for r in rules[:40]
         ],
     }
@@ -394,7 +394,9 @@ _CHANGES = (
     "one short sentence what the card does and ask them to check it and press Confirm. Never say a change is done. "
     "If something needed is missing (how many periods, which sections, which teacher), ask one short question "
     "first. If a tool says it can't, explain why in plain words. Don't propose changes they didn't ask for, but "
-    "you may offer: \"Want me to do that?\""
+    "you may offer: \"Want me to do that?\" Deleting can't be undone: only propose it when they clearly ask to "
+    "delete, and when a teacher is leaving or being swapped, suggest replacing them instead. For cover, ask who is "
+    "absent and which day if they didn't say."
 )
 
 
