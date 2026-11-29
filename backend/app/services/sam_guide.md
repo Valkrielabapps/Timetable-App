@@ -184,12 +184,21 @@ like the Substitutions screen; not emailed.
 Deleting: sections, subjects, teachers and versions (can't be undone; the
 card lists what goes with them), and rules (can be put back).
 
+Emails and people: email the day's saved cover to the covering teachers,
+with calendar invites; invite a colleague as admin or viewer (the invite
+can be cancelled until they accept). Both ask twice before sending.
+
+Files: attach a file in the chat (the paperclip) and Sam offers the
+matching upload - staff list, subject list, rooms, class plans or last
+year's timetable - opened with the file. It shows what was read and asks
+before saving, exactly like the upload screens.
+
 Each shows a card with exactly what will change; nothing changes until
 Confirm (Delete, in red, for deletes). Most can be undone from the card for
 an hour after.
 
-Not yet: bell times, emailing cover, invites, payments, uploading files in
-the chat. For those, say where to do it in the app.
+Not yet: bell times, payments, removing team members or changing their
+access, Clear all data. For those, say where to do it in the app.
 
 ## Support
 

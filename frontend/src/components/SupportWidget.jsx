@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { api } from '../api'
 import { onAskSam, onImport, recentImport } from '../lib/samBus'
+import BulkImportPanel from './BulkImportPanel'
+import ClassPlanImport from './ClassPlanImport'
 
 /**
  * Floating help button, bottom-right of every signed-in screen. Clicking it
@@ -49,6 +51,16 @@ const SUGGESTIONS = {
   setup: ['How do I add breaks?', "Can I start from last year's timetable?", 'How do I make some grades finish early?'],
   settings: ['How do I pay for a plan?', 'How do I invite a colleague?', 'Where are my invoices?'],
 }
+// What Sam can open an attached file as: the app's own upload for each.
+const IMPORT_KINDS = {
+  teachers: 'staff list',
+  subjects: 'subject list',
+  rooms: 'room list',
+  class_plans: 'class plans',
+  last_year: 'last year’s timetable',
+}
+const FILE_TYPES = '.xlsx,.csv,.docx,.pdf,.png,.jpg,.jpeg,.webp'
+
 const DEFAULT_SUGGESTIONS = ['How do I set up my school?', 'Is my school ready to generate a timetable?', 'How do I arrange cover for an absent teacher?']
 
 function transcript(messages) {
@@ -65,6 +77,9 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   const [draft, setDraft] = useState('')
   const [thinking, setThinking] = useState(false)
   const [nextStep, setNextStep] = useState(null)
+  const [attachment, setAttachment] = useState(null) // a File for the next message
+  const [importing, setImporting] = useState(null) // { kind, file } in the upload window
+  const fileRef = useRef(null)
   const [lastImport, setLastImport] = useState(() => recentImport())
   const menuRef = useRef(null)
   const askRef = useRef(null)
@@ -124,17 +139,21 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   }
 
   async function ask(text) {
-    const question = text.trim()
+    const file = attachment
+    const question = text.trim() || (file ? 'I’ve attached a file.' : '')
     if (!question || thinking || !canAsk) return
-    const history = [...messages, { role: 'user', content: question }]
+    const userMsg = file ? { role: 'user', content: `${question}\n[Attached: ${file.name}]`, file } : { role: 'user', content: question }
+    const history = [...messages, userMsg]
     setMessages(history)
     setDraft('')
+    setAttachment(null)
     setThinking(true)
     try {
       const imp = recentImport()
       const res = await api.askSam(schoolId, {
         messages: history.filter((m) => !m.error).map((m) => ({ role: m.role, content: withCardNotes(m).slice(0, 2000) })),
         screen: screen || null,
+        ...(file && { attachment: { name: file.name.slice(0, 200), type: file.type || null, size: file.size } }),
         ...(imp && {
           recent_import: {
             what: imp.what,
@@ -154,6 +173,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
           content: res.reply || 'Check this and press Confirm.',
           ticket: res.ticket || null,
           actions: (res.actions || []).map((a) => ({ ...a, state: 'pending' })),
+          importOffer: res.open_import && file ? { kind: res.open_import, file } : null,
         },
       ])
     } catch (err) {
@@ -328,6 +348,8 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                             card={card}
                             onConfirm={() => confirmCard(i, ai, card)}
                             onCancel={() => setCard(i, ai, { state: 'cancelled' })}
+                            onCheck={() => setCard(i, ai, { state: 'checking' })}
+                            onBack={() => setCard(i, ai, { state: 'pending' })}
                             onUndo={() => undoCard(i, ai, card)}
                             onShow={
                               onNavigate && card.result?.navigate
@@ -339,6 +361,23 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                             }
                           />
                         ))}
+                        {m.importOffer && (
+                          <div className="mt-2 rounded-lg border border-slate-300 bg-white p-3 text-sm" data-testid="sam-import">
+                            <p className="font-medium text-slate-900">
+                              Read {m.importOffer.file.name} as your {IMPORT_KINDS[m.importOffer.kind]}
+                            </p>
+                            <p className="mt-0.5 text-xs text-slate-600">
+                              You’ll see what was read and can check it before anything is saved.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setImporting(m.importOffer)}
+                              className="mt-2 rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-700"
+                            >
+                              Open
+                            </button>
+                          </div>
+                        )}
                         {(m.ticket || m.error) && (
                           <button
                             type="button"
@@ -358,6 +397,19 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                     <div ref={endRef} />
                   </div>
 
+                  {attachment && (
+                    <div className="flex items-center gap-2 border-t border-slate-100 px-3 pt-2 text-xs text-slate-600">
+                      <span className="truncate">Attached: {attachment.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => setAttachment(null)}
+                        aria-label="Remove the attached file"
+                        className="rounded px-1 text-slate-400 hover:text-slate-700"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )}
                   <form
                     onSubmit={(e) => {
                       e.preventDefault()
@@ -365,6 +417,28 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                     }}
                     className="flex items-end gap-2 border-t border-slate-100 px-3 py-3"
                   >
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept={FILE_TYPES}
+                      className="sr-only"
+                      data-testid="sam-file"
+                      onChange={(e) => {
+                        setAttachment(e.target.files?.[0] ?? null)
+                        e.target.value = ''
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fileRef.current?.click()}
+                      aria-label="Attach a file"
+                      title="Attach a file"
+                      className="flex h-[38px] w-9 flex-none items-center justify-center rounded-md border border-slate-300 text-slate-600 hover:bg-slate-50"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="m21 12-8.5 8.5a5 5 0 0 1-7-7L14 5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 8" />
+                      </svg>
+                    </button>
                     <label htmlFor="sam-input" className="sr-only">
                       Your question
                     </label>
@@ -386,7 +460,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                     />
                     <button
                       type="submit"
-                      disabled={thinking || !draft.trim()}
+                      disabled={thinking || (!draft.trim() && !attachment)}
                       className="h-[38px] rounded-md bg-neutral-900 px-3 text-sm font-medium text-white hover:bg-neutral-700 disabled:opacity-40"
                     >
                       Send
@@ -464,6 +538,16 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
         </button>
       </div>
 
+      {importing && (
+        <ImportWindow
+          schoolId={schoolId}
+          kind={importing.kind}
+          file={importing.file}
+          onChanged={() => onDataChanged?.()}
+          onClose={() => setImporting(null)}
+        />
+      )}
+
       <AnimatePresence>
         {form && <TicketModal initial={form} schoolId={schoolId} onClose={() => setForm(null)} />}
       </AnimatePresence>
@@ -478,6 +562,7 @@ function withCardNotes(m) {
   const notes = m.actions.map((a) => {
     const outcome = {
       pending: 'not confirmed yet',
+      checking: 'not confirmed yet',
       working: 'being done',
       cancelled: 'cancelled by the user',
       done: `confirmed: ${a.result?.message || 'done'}`,
@@ -488,7 +573,7 @@ function withCardNotes(m) {
   return `${m.content}\n${notes.join('\n')}`
 }
 
-function ActionCard({ card, onConfirm, onCancel, onUndo, onShow }) {
+function ActionCard({ card, onConfirm, onCancel, onUndo, onShow, onCheck, onBack }) {
   const { state, result } = card
   const changes = card.changes || []
   return (
@@ -512,11 +597,28 @@ function ActionCard({ card, onConfirm, onCancel, onUndo, onShow }) {
       )}
       {card.error && <p className="mt-2 text-xs text-red-600">{card.error}</p>}
 
+      {state === 'checking' && (
+        <div className="mt-2.5 rounded-md bg-slate-50 p-2.5 text-xs">
+          <p className="font-medium text-slate-800">This sends emails that can’t be taken back. Send now?</p>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              onClick={onConfirm}
+              className="rounded-md bg-neutral-900 px-3 py-1.5 font-medium text-white hover:bg-neutral-700"
+            >
+              Yes, send
+            </button>
+            <button type="button" onClick={onBack} className="rounded-md px-3 py-1.5 font-medium text-slate-600 hover:bg-slate-100">
+              Not now
+            </button>
+          </div>
+        </div>
+      )}
       {(state === 'pending' || state === 'working') && (
         <div className="mt-2.5 flex gap-2">
           <button
             type="button"
-            onClick={onConfirm}
+            onClick={card.double_check && state === 'pending' ? onCheck : onConfirm}
             disabled={state === 'working'}
             className={`rounded-md px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 ${
               card.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-neutral-900 hover:bg-neutral-700'
@@ -569,6 +671,43 @@ function ActionCard({ card, onConfirm, onCancel, onUndo, onShow }) {
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+// The app's own upload for a file dropped into the chat, in a window over
+// the page: same preview, same questions, same Import button.
+function ImportWindow({ schoolId, kind, file, onChanged, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && onClose()
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose])
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 sm:p-8"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div role="dialog" aria-modal="true" aria-label={`Upload your ${IMPORT_KINDS[kind]}`} className="w-full max-w-3xl rounded-xl bg-white p-5 shadow-xl">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-base font-semibold">Upload your {IMPORT_KINDS[kind]}</h2>
+          <button type="button" onClick={onClose} className="rounded-md px-2 py-1 text-sm text-slate-500 hover:bg-slate-100">
+            Close
+          </button>
+        </div>
+        {kind === 'class_plans' || kind === 'last_year' ? (
+          <ClassPlanImport
+            schoolId={schoolId}
+            file={file}
+            inputId="sam-class-plans"
+            withStaffList={kind === 'last_year'}
+            {...(kind === 'last_year' && { title: 'Start from last year’s timetable' })}
+            onDone={onChanged}
+          />
+        ) : (
+          <BulkImportPanel schoolId={schoolId} resource={kind} file={file} onImported={onChanged} />
+        )}
+      </div>
     </div>
   )
 }

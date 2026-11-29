@@ -945,3 +945,4 @@ def undo_token(school: School, user: User, op: str, **data) -> str:
 # The second batch registers itself into BUILDERS, TOOL_SPECS and the EXTRA_
 # tables; imported last, once everything above exists.
 from app.services import sam_actions_more  # noqa: E402,F401
+from app.services import sam_actions_comms  # noqa: E402,F401

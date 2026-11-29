@@ -34,6 +34,7 @@ from app.models.school import (
 )
 from app.services import plans as _plans
 from app.services import sam_actions
+from app.services import sam_actions_comms
 from app.services.setup_check import check_setup
 from app.services.timetable_structure import lesson_numbers
 
@@ -396,7 +397,8 @@ _CHANGES = (
     "first. If a tool says it can't, explain why in plain words. Don't propose changes they didn't ask for, but "
     "you may offer: \"Want me to do that?\" Deleting can't be undone: only propose it when they clearly ask to "
     "delete, and when a teacher is leaving or being swapped, suggest replacing them instead. For cover, ask who is "
-    "absent and which day if they didn't say."
+    "absent and which day if they didn't say. Sending cover emails and inviting people are asked twice on the "
+    "card; only propose them when they ask."
 )
 
 
@@ -482,6 +484,9 @@ class SamReply:
     looked_at: list[str] = field(default_factory=list)
     # Changes Sam proposed this turn, each shown as a card to confirm.
     actions: list[dict] = field(default_factory=list)
+    # An attached file Sam worked out the kind of: the chat offers to open
+    # that upload with it.
+    open_import: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
 
@@ -496,7 +501,8 @@ def _client():
 
 
 def ask(db: Session, school: School, role: str, messages: list[dict], screen: str | None = None,
-        user_name: str | None = None, recent_import: dict | None = None, user=None) -> SamReply:
+        user_name: str | None = None, recent_import: dict | None = None, user=None,
+        attachment: dict | None = None) -> SamReply:
     """One turn: the conversation so far (user/assistant text), ending with
     the user's message. Runs tools as Sam asks for them, at most
     MAX_TOOL_ROUNDS times, and returns Sam's reply."""
@@ -508,12 +514,21 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
     can_change = user is not None and role in ("owner", "admin")
     if can_change:
         tools += sam_actions.tools()
+        if attachment:
+            tools.append(sam_actions_comms.OPEN_IMPORT_TOOL)
     try:
         progress = next_steps(db, school)
     except Exception:  # the context is a help, never a reason to fail
         log.exception("Sam: couldn't work out next steps for school %s", school.id)
         progress = None
     system = _system(school, role, screen, user_name, progress, recent_import, can_change)
+    if attachment:
+        system[-1]["text"] += (
+            "\n\n<attached_file>" + json.dumps(attachment, ensure_ascii=False)[:500] + "</attached_file>\n"
+            "They attached this file with their latest message (only its name and type; you can't see inside). "
+            + ("Work out what it is and call open_file_import." if can_change
+               else "Only an admin can upload files; say so.")
+        )
     out = SamReply(reply="")
     for _ in range(MAX_TOOL_ROUNDS + 1):
         try:
@@ -541,7 +556,12 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
                     "subject": str(args.get("subject", "Help with Rivelle"))[:150],
                     "summary": str(args.get("summary", ""))[:2000],
                 }
-            if call.name in sam_actions.BUILDERS:
+            if call.name == "open_file_import":
+                res = sam_actions_comms.open_file_import(str(args.get("kind", "")))
+                if "cannot" not in res and attachment and can_change:
+                    out.open_import = args["kind"]
+                content, is_error = json.dumps(res), False
+            elif call.name in sam_actions.BUILDERS:
                 content, is_error = _propose(db, school, user, role, call.name, args, out), False
             elif fn is None:
                 content, is_error = json.dumps({"error": "unknown tool"}), True

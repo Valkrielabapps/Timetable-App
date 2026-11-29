@@ -51,11 +51,19 @@ class RecentImport(BaseModel):
     minutes_ago: int | None = Field(default=None, ge=0, le=100000)
 
 
+class Attachment(BaseModel):
+    name: str = Field(max_length=200)
+    type: str | None = Field(default=None, max_length=100)
+    size: int | None = Field(default=None, ge=0)
+
+
 class SamIn(BaseModel):
     messages: list[SamMessage] = Field(min_length=1, max_length=40)
     # Which screen the user is on (dashboard, setup, teachers, ...).
     screen: str | None = Field(default=None, max_length=30)
     recent_import: RecentImport | None = None
+    # A file attached to the latest message: its name and type only.
+    attachment: Attachment | None = None
 
 
 @router.post("/{school_id}/sam")
@@ -84,6 +92,7 @@ def ask_sam(
         answer = sam_service.ask(
             db, school, role, messages, screen=payload.screen, user_name=current_user.name,
             recent_import=_trimmed(payload.recent_import), user=current_user,
+            attachment=payload.attachment.model_dump() if payload.attachment else None,
         )
     except sam_service.SamUnavailable:
         raise HTTPException(
@@ -96,7 +105,8 @@ def ask_sam(
         raise HTTPException(
             status_code=503, detail="Sam ran into a problem answering that. Please raise a ticket and we'll look into it.",
         )
-    return {"reply": answer.reply, "ticket": answer.ticket, "actions": answer.actions}
+    return {"reply": answer.reply, "ticket": answer.ticket, "actions": answer.actions,
+            "open_import": answer.open_import}
 
 
 def _trimmed(imp: RecentImport | None) -> dict | None:

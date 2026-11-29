@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { reportImport } from '../lib/samBus'
 import AskSamButton from './AskSamButton'
@@ -40,7 +40,7 @@ const RESOURCES = {
  * shared panel with a "pick a resource" step; letting the Teachers page
  * import Subjects was actively confusing, not just superfluous.
  */
-export default function BulkImportPanel({ schoolId, onImported, resource, onFileRead }) {
+export default function BulkImportPanel({ schoolId, onImported, resource, onFileRead, file: givenFile }) {
   const [file, setFile] = useState(null)
   const [uploading, setUploading] = useState(false)
   const [result, setResult] = useState(null)
@@ -55,6 +55,12 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
   async function handleUpload(e) {
     e.preventDefault()
     if (!file) return
+    if (await read(file)) e.target.reset()
+  }
+
+  // Reads a file (picked here, or handed over - e.g. dropped into Sam's
+  // chat). True when it was read.
+  async function read(file) {
     setUploading(true)
     setError(null)
     setResult(null)
@@ -79,14 +85,24 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
         if (onImported) await onImported()
       }
       setFile(null)
-      e.target.reset()
+      return true
     } catch (err) {
       setError(err.message)
       reportImport({ what, file: file.name, stage: 'reading', ok: false, error: err.message })
+      return false
     } finally {
       setUploading(false)
     }
   }
+
+  // A file handed over: read straight away when there's a preview to check
+  // first; a plain import (rooms) waits for the Import button.
+  useEffect(() => {
+    if (!givenFile) return
+    if (meta.smart) read(givenFile)
+    else setFile(givenFile)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [givenFile])
 
   async function handleCommit(rows, remember = []) {
     setSaving(true)

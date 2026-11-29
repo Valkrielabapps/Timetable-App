@@ -2,7 +2,7 @@ import React from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn(), samConfirm: vi.fn(), samUndo: vi.fn(), samNext: vi.fn(() => Promise.resolve(null)) } }))
+vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn(), samConfirm: vi.fn(), samUndo: vi.fn(), samNext: vi.fn(() => Promise.resolve(null)), bulkImportPreview: vi.fn(), bulkImportTemplateUrl: vi.fn(() => '#') } }))
 import { api } from '../api'
 import SupportWidget from './SupportWidget'
 import { act } from 'react'
@@ -220,5 +220,43 @@ describe('SupportWidget', () => {
     expect(screen.getByRole('button', { name: 'Delete' })).toHaveClass('bg-red-600')
     expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument()
     expect(screen.getByText("This can't be undone.")).toBeInTheDocument()
+  })
+
+  it('asks once more before sending emails', async () => {
+    api.samConfirm.mockClear()
+    api.askSam.mockResolvedValue({ reply: 'Check it.', ticket: null, actions: [{ token: 't', title: 'Send cover for Monday', changes: ['Email Chitra'], warnings: [], double_check: true, undoable: false }] })
+    api.samConfirm.mockResolvedValue({ message: 'Sent to 1 teacher.', details: [], undo_token: null })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'send the cover' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByTestId('sam-action')
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    expect(api.samConfirm).not.toHaveBeenCalled()
+    expect(screen.getByText(/This sends emails that can’t be taken back/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, send' }))
+    expect(await screen.findByText('Sent to 1 teacher.')).toBeInTheDocument()
+    expect(api.samConfirm).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends an attached file’s name with the question and opens the matching upload with it', async () => {
+    api.askSam.mockResolvedValue({ reply: 'That looks like your staff list.', ticket: null, actions: [], open_import: 'teachers' })
+    api.bulkImportPreview.mockResolvedValue({ rows: [], mapping: {}, columns: [], checks: [], doubtful: [], read_as: [], matched: [], new_subjects: [], questions: [] })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    const file = new File(['x'], 'staff 2026.xlsx', { type: 'application/vnd.ms-excel' })
+    fireEvent.change(screen.getByTestId('sam-file'), { target: { files: [file] } })
+    expect(screen.getByText('Attached: staff 2026.xlsx')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    const offer = await screen.findByTestId('sam-import')
+    expect(offer).toHaveTextContent('Read staff 2026.xlsx as your staff list')
+    const sent = api.askSam.mock.calls.at(-1)[1]
+    expect(sent.attachment).toEqual({ name: 'staff 2026.xlsx', type: 'application/vnd.ms-excel', size: 1 })
+    expect(sent.messages.at(-1).content).toContain('[Attached: staff 2026.xlsx]')
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+    expect(screen.getByRole('dialog', { name: 'Upload your staff list' })).toBeInTheDocument()
+    await waitFor(() => expect(api.bulkImportPreview).toHaveBeenCalledWith('teachers', 3, file))
   })
 })
