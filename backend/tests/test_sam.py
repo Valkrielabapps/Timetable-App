@@ -196,3 +196,19 @@ def test_gives_up_politely_after_too_many_lookups(client, fake_ai):
     body = _ask(client, h, sid, "Why?").json()
     assert "couldn't finish" in body["reply"]
     assert body["ticket"]["summary"] == "Why?"
+
+
+def test_other_reply_blocks_are_sent_back_unchanged(client, fake_ai):
+    """A model that thinks before calling a tool: the thinking block (with
+    its signature) goes back as it came, next to the tool call."""
+    import anthropic.types as t
+    calls, replies = fake_ai
+    h, sid = _school(client)
+    thinking = t.ThinkingBlock(type="thinking", thinking="Look at the school first.", signature="sig")
+    tool = t.ToolUseBlock(type="tool_use", id="call_1", name="school_overview", input={})
+    replies += [_resp(thinking, tool), _resp(_text("Start in Setup."))]
+    body = _ask(client, h, sid, "How do I set up my school?").json()
+    assert body["reply"] == "Start in Setup."
+    sent_back = calls[1]["messages"][1]["content"]
+    assert sent_back[0] == {"type": "thinking", "thinking": "Look at the school first.", "signature": "sig"}
+    assert sent_back[1]["type"] == "tool_use" and sent_back[1]["id"] == "call_1"

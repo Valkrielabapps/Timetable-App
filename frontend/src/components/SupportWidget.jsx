@@ -118,7 +118,7 @@ export default function SupportWidget({ schoolId, screen }) {
           error: true,
           // A bare status ("500") means the server had nothing to say; say it plainly.
           content: err.message && !/^\d{3}\s*$/.test(err.message.trim())
-            ? err.message
+            ? err.message.replace(/^\d{3}\s+/, '')
             : "Sam couldn't answer just now. Try again in a minute, or send this to the support team.",
         },
       ])

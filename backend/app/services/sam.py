@@ -422,6 +422,15 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
 
 
 def _block(b) -> dict:
+    """A content block from the reply, as it must be sent back on the next
+    call. Newer models can include other block types (thinking, with a
+    signature that must come back unchanged), so the SDK's own dump is used
+    whenever there is one, and only text / tool_use are rebuilt by hand."""
+    dump = getattr(b, "model_dump", None)
+    if callable(dump):
+        return dump(exclude_none=True)
     if b.type == "text":
         return {"type": "text", "text": b.text}
-    return {"type": "tool_use", "id": b.id, "name": b.name, "input": b.input}
+    if b.type == "tool_use":
+        return {"type": "tool_use", "id": b.id, "name": b.name, "input": b.input}
+    return dict(vars(b))
