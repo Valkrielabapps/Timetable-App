@@ -96,6 +96,44 @@ Rivelle generates a timetable for every section, teacher and room.
 - Export: Excel or PDF, one page per section in grade order and one per
   teacher. Paid plans can remove the Rivelle watermark.
 
+## When an upload or import doesn't work
+
+Always explain from the exact message the app showed. Common ones:
+
+- "The file has no data in it" - the file or sheet is empty, or the data
+  is on another sheet. Check the right sheet is first, or copy it into a
+  new file.
+- "Unsupported file type" / "Upload the list as an Excel sheet..." - the
+  file is a type Rivelle can't open here. Save it as .xlsx (Excel) or .csv,
+  or for staff lists .docx (Word), PDF or a photo.
+- "That's an old Word file (.doc)" - open it in Word, File > Save As > Word
+  Document (.docx), and upload that.
+- "That file is too big" / "more than ... rows" - split it into smaller
+  files, e.g. one grade or one sheet at a time.
+- "Couldn't find the column with each teacher's/subject's name" - give the
+  name column a clear heading like "Teacher name" and upload again.
+- "Couldn't find a table in that file" (photos and scans) - take the photo
+  straight on, in good light, with the whole sheet in the picture; or
+  upload the Excel/Word file instead.
+- "PDFs and photos are read by the AI, which isn't available right now" -
+  upload the Excel or Word file, or try again later.
+- "That PDF is ... pages of scanned images" - upload up to 8 pages at a
+  time, or the original Excel/Word file.
+- "This file has the periods for each class but no teachers' names" - it's
+  a timetable or allotment without teachers. Upload it under Subjects, or
+  at the top of Setup (Start from last year's timetable).
+- "Couldn't find the periods for each class in this file" - Rivelle
+  couldn't see which class gets how many periods of what. It reads a table
+  per class (Subject, Periods, Teacher), or a grid with classes on one side
+  and subjects on the other with periods in the cells.
+- Rows skipped after an import: each skipped row has its reason next to
+  it (e.g. a missing name, a duplicate). Fix those rows in the file and
+  upload just them, or add them by hand.
+- Amber words in an import preview are guesses: Rivelle wasn't sure what a
+  column or a name meant. Check them before clicking Import.
+- Questions after reading a file (e.g. "Is AKS the same as A. K. Suresh?"):
+  answer them, or click "Use the suggested answers".
+
 ## Settings
 
 - School profile, School categories, Team (invite colleagues by email as

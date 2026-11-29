@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react'
 import { api } from '../api'
+import { reportImport } from '../lib/samBus'
+import AskSamButton from './AskSamButton'
 
 const RESOURCES = {
   subjects: {
@@ -48,6 +50,7 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
   const [saving, setSaving] = useState(false)
 
   const meta = RESOURCES[resource]
+  const what = `${meta.label} list`
 
   async function handleUpload(e) {
     e.preventDefault()
@@ -58,17 +61,28 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
     setPreview(null)
     try {
       if (meta.smart) {
-        setPreview(await api.bulkImportPreview(resource, schoolId, file))
+        const pv = await api.bulkImportPreview(resource, schoolId, file)
+        setPreview(pv)
+        reportImport({
+          what, file: file.name, stage: 'preview', ok: true,
+          notes: [
+            ...(pv.checks || []),
+            ...(pv.doubtful?.length ? [`Not sure about (shown in amber): ${pv.doubtful.join(', ')}`] : []),
+          ],
+        })
         // The caller may keep the file: the same sheet often holds every class's plan.
         onFileRead?.(file)
       } else {
-        setResult(await api.bulkImport(resource, schoolId, file))
+        const res = await api.bulkImport(resource, schoolId, file)
+        setResult(res)
+        reportImport({ what, file: file.name, stage: 'saved', ok: true, notes: res.errors })
         if (onImported) await onImported()
       }
       setFile(null)
       e.target.reset()
     } catch (err) {
       setError(err.message)
+      reportImport({ what, file: file.name, stage: 'reading', ok: false, error: err.message })
     } finally {
       setUploading(false)
     }
@@ -84,10 +98,12 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
         : await api.bulkImportCommit(resource, schoolId, rows)
       // Keep how it was read alongside what was saved.
       setResult({ ...res, sheet: preview.sheet, read_as: preview.read_as, matched: preview.matched })
+      reportImport({ what, stage: 'saved', ok: true, notes: res.errors })
       setPreview(null)
       if (onImported) await onImported()
     } catch (err) {
       setError(err.message)
+      reportImport({ what, stage: 'saving', ok: false, error: err.message })
     } finally {
       setSaving(false)
     }
@@ -140,7 +156,12 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
 
       {!meta.smart && <p className="mt-2 text-xs text-slate-400">Columns: {meta.columns}</p>}
 
-      {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
+      {error && (
+        <div className="mt-2">
+          <p className="text-sm text-red-600">{error}</p>
+          <AskSamButton />
+        </div>
+      )}
 
       {preview && (
         <ImportPreview
@@ -173,11 +194,14 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
             </p>
           )}
           {result.errors.length > 0 && (
-            <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-amber-700">
-              {result.errors.map((msg, i) => (
-                <li key={i}>{msg}</li>
-              ))}
-            </ul>
+            <>
+              <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-amber-700">
+                {result.errors.map((msg, i) => (
+                  <li key={i}>{msg}</li>
+                ))}
+              </ul>
+              <AskSamButton question="Why were some rows skipped, and how do I add them?" />
+            </>
           )}
         </div>
       )}

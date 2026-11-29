@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api'
+import { reportImport } from '../lib/samBus'
+import AskSamButton from './AskSamButton'
 
 /**
  * Upload an arbitrary spreadsheet the admin already has lying around - 
@@ -33,6 +35,7 @@ export default function SetupExtractionPanel({ schoolId, onImported }) {
     try {
       const res = await api.extractSetup(schoolId, file)
       setPreview(res)
+      reportImport({ what: 'Setup from a spreadsheet', file: file.name, stage: 'preview', ok: true, notes: res.notes ? [].concat(res.notes) : [] })
       setSelected({
         teachers: res.teachers.map(() => true),
         subjects: res.subjects.map(() => true),
@@ -40,6 +43,7 @@ export default function SetupExtractionPanel({ schoolId, onImported }) {
       })
     } catch (err) {
       setError(err.message)
+      reportImport({ what: 'Setup from a spreadsheet', file: file.name, stage: 'reading', ok: false, error: err.message })
     } finally {
       setExtracting(false)
     }
@@ -66,9 +70,11 @@ export default function SetupExtractionPanel({ schoolId, onImported }) {
       setPreview(null)
       setSelected(null)
       setFile(null)
+      reportImport({ what: 'Setup from a spreadsheet', stage: 'saved', ok: true, notes: res.errors })
       if (onImported) await onImported()
     } catch (err) {
       setError(err.message)
+      reportImport({ what: 'Setup from a spreadsheet', stage: 'saving', ok: false, error: err.message })
     } finally {
       setCommitting(false)
     }
@@ -118,7 +124,12 @@ export default function SetupExtractionPanel({ schoolId, onImported }) {
         </form>
       )}
 
-      {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
+      {error && (
+        <div className="mt-2">
+          <p className="text-sm text-red-600">{error}</p>
+          <AskSamButton />
+        </div>
+      )}
 
       {preview && selected && (
         <div className="mt-3 rounded-md border border-slate-200 p-3">

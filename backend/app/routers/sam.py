@@ -38,10 +38,23 @@ class SamMessage(BaseModel):
     content: str = Field(min_length=1, max_length=2000)
 
 
+class RecentImport(BaseModel):
+    """What the app showed for the user's latest upload, so Sam can explain
+    it from the real messages rather than guess."""
+    what: str = Field(max_length=80)
+    file: str | None = Field(default=None, max_length=200)
+    stage: Literal["reading", "preview", "saving", "saved"] = "reading"
+    ok: bool = True
+    error: str | None = Field(default=None, max_length=1500)
+    notes: list[str] = Field(default_factory=list, max_length=40)
+    minutes_ago: int | None = Field(default=None, ge=0, le=100000)
+
+
 class SamIn(BaseModel):
     messages: list[SamMessage] = Field(min_length=1, max_length=40)
     # Which screen the user is on (dashboard, setup, teachers, ...).
     screen: str | None = Field(default=None, max_length=30)
+    recent_import: RecentImport | None = None
 
 
 @router.post("/{school_id}/sam")
@@ -69,6 +82,7 @@ def ask_sam(
     try:
         answer = sam_service.ask(
             db, school, role, messages, screen=payload.screen, user_name=current_user.name,
+            recent_import=_trimmed(payload.recent_import),
         )
     except sam_service.SamUnavailable:
         raise HTTPException(
@@ -82,3 +96,23 @@ def ask_sam(
             status_code=503, detail="Sam ran into a problem answering that. Please raise a ticket and we'll look into it.",
         )
     return {"reply": answer.reply, "ticket": answer.ticket}
+
+
+def _trimmed(imp: RecentImport | None) -> dict | None:
+    if imp is None:
+        return None
+    d = imp.model_dump(exclude_none=True)
+    d["notes"] = [n[:300] for n in d.get("notes", [])][:40]
+    return d
+
+
+@router.get("/{school_id}/sam/next")
+def sam_next_step(
+    school_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The one next step for this school, for the card at the top of Sam's
+    panel. Counts only - no AI, so it costs nothing to show."""
+    require_school_access(db, current_user, school_id, min_role="viewer", allow_locked=True)
+    return sam_service.next_steps(db, db.get(School, school_id))

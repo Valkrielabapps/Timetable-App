@@ -12,6 +12,7 @@ function toTheEnd() {
 const api = vi.hoisted(() => ({ classPlanPreview: vi.fn(), classPlanCommit: vi.fn() }))
 vi.mock('../api', () => ({ api }))
 import ClassPlanImport from './ClassPlanImport'
+import { recentImport } from '../lib/samBus'
 
 const PREVIEW = {
   summary: { classes: 2, sections: 2, subjects: 3 },
@@ -123,5 +124,8 @@ describe('filling in every class from the allotment sheet', () => {
     render(<ClassPlanImport schoolId={1} file={new File(['x'], 'staff.csv')} />)
     expect(await screen.findByText(/Couldn’t find a table for each class/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Read file' })).toBeInTheDocument()
+    // Sam can explain it, from the same message.
+    expect(screen.getByRole('button', { name: 'Ask Sam about this' })).toBeInTheDocument()
+    expect(recentImport()).toMatchObject({ ok: false, stage: 'reading', file: 'staff.csv', error: 'Couldn’t find a table for each class in this file.' })
   })
 })

@@ -2,9 +2,11 @@ import React from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn() } }))
+vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn(), samNext: vi.fn(() => Promise.resolve(null)) } }))
 import { api } from '../api'
 import SupportWidget from './SupportWidget'
+import { act } from 'react'
+import { askSam, reportImport, _resetSamBus } from '../lib/samBus'
 
 describe('SupportWidget', () => {
   it('opens the menu with the three help options before a school exists', () => {
@@ -111,5 +113,37 @@ describe('SupportWidget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     expect(await screen.findByText(/Sam isn't available right now/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Send this to the support team' })).toBeInTheDocument()
+  })
+
+  it('shows the next step and takes the user there', async () => {
+    api.samNext.mockResolvedValueOnce({ stage: 'setting_up', done: 3, total: 6, next: { title: 'Add your teachers', why: 'Type them in or upload your staff list.', tab: 'entry', subView: 'teachers' } })
+    const onNavigate = vi.fn()
+    render(<SupportWidget schoolId={3} onNavigate={onNavigate} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    const card = await screen.findByTestId('sam-next-step')
+    expect(card).toHaveTextContent('3 of 6 done')
+    expect(card).toHaveTextContent('Add your teachers')
+    fireEvent.click(screen.getByRole('button', { name: 'Take me there' }))
+    expect(onNavigate).toHaveBeenCalledWith('entry', 'teachers')
+  })
+
+  it('sends the latest upload with the question, and offers to explain it', async () => {
+    _resetSamBus()
+    api.askSam.mockResolvedValue({ reply: 'Save it as .docx and upload again.', ticket: null })
+    render(<SupportWidget schoolId={3} />)
+    act(() => reportImport({ what: 'Teachers list', file: 'staff.doc', stage: 'reading', ok: false, error: "That's an old Word file (.doc)." }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.click(screen.getByRole('button', { name: "Why didn't my file upload work?" }))
+    expect(await screen.findByText('Save it as .docx and upload again.')).toBeInTheDocument()
+    const sent = api.askSam.mock.calls.at(-1)[1].recent_import
+    expect(sent).toMatchObject({ what: 'Teachers list', file: 'staff.doc', stage: 'reading', ok: false, error: "That's an old Word file (.doc)." })
+  })
+
+  it('opens and asks when "Ask Sam about this" is pressed elsewhere', async () => {
+    api.askSam.mockResolvedValue({ reply: 'Here is why.', ticket: null })
+    render(<SupportWidget schoolId={3} />)
+    act(() => askSam('What went wrong with my file?'))
+    expect(await screen.findByText('Here is why.')).toBeInTheDocument()
+    expect(screen.getByText('What went wrong with my file?')).toBeInTheDocument()
   })
 })

@@ -1158,7 +1158,7 @@ function App() {
         </div>
       </div>
 
-      <SupportWidget schoolId={selectedSchoolId} screen={tab === 'entry' ? dataEntrySubView : tab} />
+      <SupportWidget schoolId={selectedSchoolId} screen={tab === 'entry' ? dataEntrySubView : tab} onNavigate={handleNavigate} />
       <UpgradePrompt isAdmin={isAdmin} onSeePlans={openBilling} />
 
       <AnimatePresence>

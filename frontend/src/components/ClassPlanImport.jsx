@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import { reportImport } from '../lib/samBus'
+import AskSamButton from './AskSamButton'
 
 /**
  * Every section's weekly plan from the school's allotment sheet - a table per
@@ -37,12 +39,22 @@ export default function ClassPlanImport({
     setError(null)
     setResult(null)
     try {
-      setPreview(staffFile ? await api.classPlanPreview(schoolId, f, staffFile) : await api.classPlanPreview(schoolId, f))
+      const pv = staffFile ? await api.classPlanPreview(schoolId, f, staffFile) : await api.classPlanPreview(schoolId, f)
+      setPreview(pv)
       setAnswers({})
       setRemoved([])
+      reportImport({
+        what: title, file: f?.name, stage: 'preview', ok: true,
+        notes: [
+          ...(pv.checks || []),
+          ...(pv.skipped?.length ? [`Left out because they have 0 periods: ${pv.skipped.join(', ')}`] : []),
+          ...(pv.questions || []).map((q) => `Question asked: ${q.text}`),
+        ],
+      })
     } catch (err) {
       setError(err.message)
       setPreview(null)
+      reportImport({ what: title, file: f?.name, stage: 'reading', ok: false, error: err.message })
     } finally {
       setReading(false)
     }
@@ -65,9 +77,11 @@ export default function ClassPlanImport({
       const res = await api.classPlanCommit(schoolId, plan, answers)
       setResult(res)
       setPreview(null)
+      reportImport({ what: title, stage: 'saved', ok: true })
       await onDone?.(res)
     } catch (err) {
       setError(err.message)
+      reportImport({ what: title, stage: 'saving', ok: false, error: err.message })
     } finally {
       setSaving(false)
     }
@@ -127,7 +141,12 @@ export default function ClassPlanImport({
         </p>
       )}
 
-      {error && <p className="mt-2 text-red-600">{error}</p>}
+      {error && (
+        <div className="mt-2">
+          <p className="text-red-600">{error}</p>
+          <AskSamButton />
+        </div>
+      )}
 
       {result && (
         <p className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-emerald-800" role="status">

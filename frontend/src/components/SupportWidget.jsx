@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { api } from '../api'
+import { onAskSam, onImport, recentImport } from '../lib/samBus'
 
 /**
  * Floating help button, bottom-right of every signed-in screen. Clicking it
@@ -57,13 +58,16 @@ function transcript(messages) {
     .join('\n\n')
 }
 
-export default function SupportWidget({ schoolId, screen }) {
+export default function SupportWidget({ schoolId, screen, onNavigate }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [form, setForm] = useState(null) // null | { category, subject, message }
   const [messages, setMessages] = useState([]) // { role, content, ticket?, error? }
   const [draft, setDraft] = useState('')
   const [thinking, setThinking] = useState(false)
+  const [nextStep, setNextStep] = useState(null)
+  const [lastImport, setLastImport] = useState(() => recentImport())
   const menuRef = useRef(null)
+  const askRef = useRef(null)
   const endRef = useRef(null)
   const inputRef = useRef(null)
   const canAsk = schoolId != null
@@ -93,6 +97,28 @@ export default function SupportWidget({ schoolId, screen }) {
     if (menuOpen && canAsk) inputRef.current?.focus()
   }, [menuOpen, canAsk])
 
+  // The one next step for the school, fresh each time the panel opens.
+  useEffect(() => {
+    if (!menuOpen || !canAsk) return undefined
+    let live = true
+    api.samNext(schoolId).then((n) => live && setNextStep(n)).catch(() => live && setNextStep(null))
+    return () => {
+      live = false
+    }
+  }, [menuOpen, canAsk, schoolId])
+
+  useEffect(() => onImport(setLastImport), [])
+
+  // "Ask Sam about this" from anywhere in the app.
+  useEffect(
+    () =>
+      onAskSam((question) => {
+        setMenuOpen(true)
+        askRef.current?.(question)
+      }),
+    [],
+  )
+
   function openTicket(preset = {}) {
     setForm({ category: 'question', subject: '', message: '', ...preset })
   }
@@ -105,9 +131,21 @@ export default function SupportWidget({ schoolId, screen }) {
     setDraft('')
     setThinking(true)
     try {
+      const imp = recentImport()
       const res = await api.askSam(schoolId, {
         messages: history.filter((m) => !m.error).map(({ role, content }) => ({ role, content: content.slice(0, 2000) })),
         screen: screen || null,
+        ...(imp && {
+          recent_import: {
+            what: imp.what,
+            file: imp.file || null,
+            stage: imp.stage,
+            ok: imp.ok,
+            error: imp.error || null,
+            notes: imp.notes,
+            minutes_ago: Math.round((Date.now() - imp.at) / 60000),
+          },
+        }),
       })
       setMessages((prev) => [...prev, { role: 'assistant', content: res.reply, ticket: res.ticket || null }])
     } catch (err) {
@@ -127,6 +165,8 @@ export default function SupportWidget({ schoolId, screen }) {
     }
   }
 
+  askRef.current = ask
+
   function sendToSupport(ticket) {
     const convo = transcript(messages)
     const message = `${ticket?.summary ? `${ticket.summary}\n\n` : ''}--- Conversation with Sam ---\n${convo}`.slice(0, 5000)
@@ -145,7 +185,13 @@ export default function SupportWidget({ schoolId, screen }) {
     }
   }
 
-  const suggestions = SUGGESTIONS[screen] || DEFAULT_SUGGESTIONS
+  const importTrouble = lastImport && (!lastImport.ok || lastImport.notes?.length > 0) && recentImport()
+  const suggestions = [
+    ...(importTrouble ? [lastImport.ok ? 'Is there anything wrong with the file I just uploaded?' : "Why didn't my file upload work?"] : []),
+    'What should I do next?',
+    ...(SUGGESTIONS[screen] || DEFAULT_SUGGESTIONS),
+  ].slice(0, 4)
+  const step = nextStep?.next
 
   return (
     <>
@@ -189,8 +235,29 @@ export default function SupportWidget({ schoolId, screen }) {
                     {messages.length === 0 && (
                       <div>
                         <p className="text-sm text-slate-700">
-                          Hi, I'm Sam. Ask me how to do something in Rivelle, or about your school's setup and timetable.
+                          Hi, I'm Sam. Ask me how to do something, or what to do next.
                         </p>
+                        {step && (
+                          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3" data-testid="sam-next-step">
+                            <p className="text-xs font-medium text-slate-500">
+                              Next step{nextStep.total ? ` · ${nextStep.done} of ${nextStep.total} done` : ''}
+                            </p>
+                            <p className="mt-0.5 text-sm font-medium text-slate-900">{step.title}</p>
+                            <p className="mt-0.5 text-xs text-slate-600">{step.why}</p>
+                            {step.tab && onNavigate && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onNavigate(step.tab, step.subView || undefined)
+                                  setMenuOpen(false)
+                                }}
+                                className="mt-2 rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-700"
+                              >
+                                Take me there
+                              </button>
+                            )}
+                          </div>
+                        )}
                         <div className="mt-3 flex flex-col items-start gap-2">
                           {suggestions.map((q) => (
                             <button

@@ -209,6 +209,7 @@ export const api = {
   createSupportTicket: (data) => post("/support/tickets", data),
   // Sam, the in-app helper (backend app/routers/sam.py).
   askSam: (schoolId, data) => post(`/schools/${schoolId}/sam`, data),
+  samNext: (schoolId) => get(`/schools/${schoolId}/sam/next`),
   // Cashfree checkout (backend app/routers/payments.py). The server picks
   // the amount; the client only says which school and plan.
   createPaymentOrder: (data) => post("/payments/create-order", data),

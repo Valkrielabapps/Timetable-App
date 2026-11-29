@@ -212,3 +212,75 @@ def test_other_reply_blocks_are_sent_back_unchanged(client, fake_ai):
     sent_back = calls[1]["messages"][1]["content"]
     assert sent_back[0] == {"type": "thinking", "thinking": "Look at the school first.", "signature": "sig"}
     assert sent_back[1]["type"] == "tool_use" and sent_back[1]["id"] == "call_1"
+
+
+def test_next_step_follows_the_setup_order(client):
+    _, h = signup(client)
+    sid = create_school(client, h)["id"]
+    r = client.get(f"/api/schools/{sid}/sam/next", headers=h)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["stage"] == "new" and body["done"] == 0
+    assert body["next"]["title"] == "Add your classes and sections"
+    client.post("/api/class-groups", json={"school_id": sid, "grade": "Grade 9", "name": "A"}, headers=h)
+    body = client.get(f"/api/schools/{sid}/sam/next", headers=h).json()
+    assert body["stage"] == "setting_up"
+    assert body["next"] == {"title": "Set your school week", "why": body["next"]["why"], "tab": "entry", "subView": "setup"}
+
+
+def test_next_step_points_at_the_problem_before_generating(client):
+    h, sid = _school(client)  # Grade 8 A planned for 6 periods, the week has 2
+    db = SessionLocal()
+    try:
+        db.query(TimetableEntry).delete()
+        db.query(Timetable).delete()
+        db.commit()
+    finally:
+        db.close()
+    body = client.get(f"/api/schools/{sid}/sam/next", headers=h).json()
+    assert body["stage"] == "ready_to_generate"
+    assert body["next"]["title"] == "Fix a problem before generating"
+    assert "Grade 8 A" in body["next"]["why"]
+    assert body["next"]["tab"] == "timetable"
+
+
+def test_next_step_once_there_is_a_timetable(client):
+    h, sid = _school(client)
+    body = client.get(f"/api/schools/{sid}/sam/next", headers=h).json()
+    assert body["stage"] == "has_timetable"
+    _, other = signup(client, email="o@o.com")
+    assert client.get(f"/api/schools/{sid}/sam/next", headers=other).status_code == 404
+
+
+def test_sam_is_told_the_next_step_who_is_asking_and_the_latest_upload(client, fake_ai):
+    calls, replies = fake_ai
+    h, sid = _school(client)
+    replies.append(_resp(_text("Save it as .xlsx and upload again.")))
+    imp = {"what": "Teachers list", "file": "staff.doc", "stage": "reading", "ok": False,
+           "error": "That's an old Word file (.doc). In Word: File > Save As > Word Document (.docx), then upload that."}
+    r = _ask(client, h, sid, "Why didn't my file work?", recent_import=imp)
+    assert r.status_code == 200, r.text
+    context = calls[0]["system"][1]["text"]
+    assert "<recent_import>" in context and "old Word file (.doc)" in context and "Never guess a reason" in context
+    assert "Next step: Check the timetable, then share it" in context
+    assert "Be brief and direct" in context  # setup done: an experienced user
+    rules = calls[0]["system"][0]["text"]
+    assert "At most 3 short sentences" in rules and "say rule (not constraint)" in rules.lower()
+
+
+def test_a_viewer_gets_the_short_picture(client, fake_ai):
+    calls, replies = fake_ai
+    h, sid = _school(client)
+    _, vh = signup(client, email="v@v.com")
+    db = SessionLocal()
+    try:
+        from app.models.school import SchoolMembership
+        from app.models.user import User
+        uid = db.query(User).filter(User.email == "v@v.com").one().id
+        db.add(SchoolMembership(school_id=sid, user_id=uid, role="viewer"))
+        db.commit()
+    finally:
+        db.close()
+    replies.append(_resp(_text("The timetable is ready.")))
+    assert _ask(client, vh, sid, "Is our timetable done?").status_code == 200
+    assert "often a principal or supervisor" in calls[0]["system"][1]["text"]
