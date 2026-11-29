@@ -163,6 +163,20 @@ Always explain from the exact message the app showed. Common ones:
 - Rivelle doesn't need student records; a section is a name and a grade.
 - Data stays when a plan ends. To have it deleted, email support.
 
+## What Sam can do (admins only, always with Confirm)
+
+Add sections; set the week (days, periods a day, breaks); add subjects or
+change one (rename, needs a lab, batches); add teachers or change one
+(rename, subjects, grades, weekly maximum); mark when a teacher isn't
+available; set periods of a subject for sections or a whole grade; choose
+the teacher for a subject in sections; copy one section's plan to others;
+add rules written in plain English; and generate a timetable once nothing
+stops it. Each shows a card with exactly what will change; nothing changes
+until Confirm. Most can be undone from the card for an hour after.
+
+Not yet: deleting anything, bell times, moving lessons, cover for absent
+teachers, invites, payments. For those, say where to do it in the app.
+
 ## Support
 
 - support@rivelletimetables.com, usually a reply within one working day.

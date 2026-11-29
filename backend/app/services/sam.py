@@ -33,6 +33,7 @@ from app.models.school import (
     Teacher, Timetable, TimetableEntry,
 )
 from app.services import plans as _plans
+from app.services import sam_actions
 from app.services.setup_check import check_setup
 from app.services.timetable_structure import lesson_numbers
 
@@ -387,6 +388,16 @@ TOOLS = {
 }
 
 
+_CHANGES = (
+    "Making changes: when they ask you to do something your propose_ tools cover, call the tool. It shows them "
+    "a card with exactly what will change and a Confirm button; nothing changes until they press it. Then say in "
+    "one short sentence what the card does and ask them to check it and press Confirm. Never say a change is done. "
+    "If something needed is missing (how many periods, which sections, which teacher), ask one short question "
+    "first. If a tool says it can't, explain why in plain words. Don't propose changes they didn't ask for, but "
+    "you may offer: \"Want me to do that?\""
+)
+
+
 def _who(role: str, stage: str) -> str:
     """How to pitch the answer: who is asking and how far along they are."""
     if role not in ("owner", "admin"):
@@ -414,7 +425,7 @@ def _import_block(recent_import: dict | None) -> str:
 
 
 def _system(school: School, role: str, screen: str | None, user_name: str | None,
-            progress: dict | None = None, recent_import: dict | None = None) -> list[dict]:
+            progress: dict | None = None, recent_import: dict | None = None, can_change: bool = False) -> list[dict]:
     where = SCREENS.get(screen or "", None)
     progress = progress or {}
     nxt = progress.get("next") or {}
@@ -427,6 +438,7 @@ def _system(school: School, role: str, screen: str | None, user_name: str | None
         + (f"Setup progress: {progress.get('done')} of {progress.get('total')} steps. "
            f"Next step: {nxt.get('title')} - {nxt.get('why')}\n" if nxt else "")
         + "Who they are: " + _who(role, progress.get("stage", "setting_up"))
+        + ("\n" + _CHANGES if can_change else "\nYou can't make changes for this user; tell them where to do it.")
         + _import_block(recent_import)
     )
     rules = (
@@ -446,7 +458,8 @@ def _system(school: School, role: str, screen: str | None, user_name: str | None
         "doesn't cover it, say you're not sure.\n"
         "- For anything about their school (teachers, sections, rules, timetable, why generating fails, what to do "
         "next), look it up with the tools first and use their real names and numbers.\n"
-        "- You can only look. You can't change anything in their school; tell them where to make the change.\n"
+        "- You can make only the changes your propose_ tools offer, and only when they ask for a change. "
+        "For anything else, tell them where to do it.\n"
         "- If you can't help, it looks like a bug, they want something Rivelle doesn't do, or they ask for a person, "
         "call offer_support_ticket and say they can send it to the team.\n"
         "- Only help with Rivelle and their timetable. Politely decline anything else.\n"
@@ -465,6 +478,8 @@ class SamReply:
     reply: str
     ticket: dict | None = None
     looked_at: list[str] = field(default_factory=list)
+    # Changes Sam proposed this turn, each shown as a card to confirm.
+    actions: list[dict] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
 
@@ -479,7 +494,7 @@ def _client():
 
 
 def ask(db: Session, school: School, role: str, messages: list[dict], screen: str | None = None,
-        user_name: str | None = None, recent_import: dict | None = None) -> SamReply:
+        user_name: str | None = None, recent_import: dict | None = None, user=None) -> SamReply:
     """One turn: the conversation so far (user/assistant text), ending with
     the user's message. Runs tools as Sam asks for them, at most
     MAX_TOOL_ROUNDS times, and returns Sam's reply."""
@@ -488,12 +503,15 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
     client = _client()
     convo: list[dict] = [{"role": m["role"], "content": m["content"]} for m in messages]
     tools = [{"name": name, **spec} for name, (_, spec) in TOOLS.items()]
+    can_change = user is not None and role in ("owner", "admin")
+    if can_change:
+        tools += sam_actions.tools()
     try:
         progress = next_steps(db, school)
     except Exception:  # the context is a help, never a reason to fail
         log.exception("Sam: couldn't work out next steps for school %s", school.id)
         progress = None
-    system = _system(school, role, screen, user_name, progress, recent_import)
+    system = _system(school, role, screen, user_name, progress, recent_import, can_change)
     out = SamReply(reply="")
     for _ in range(MAX_TOOL_ROUNDS + 1):
         try:
@@ -521,7 +539,9 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
                     "subject": str(args.get("subject", "Help with Rivelle"))[:150],
                     "summary": str(args.get("summary", ""))[:2000],
                 }
-            if fn is None:
+            if call.name in sam_actions.BUILDERS:
+                content, is_error = _propose(db, school, user, role, call.name, args, out), False
+            elif fn is None:
                 content, is_error = json.dumps({"error": "unknown tool"}), True
             else:
                 try:
@@ -540,6 +560,32 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
         out.ticket = out.ticket or {"subject": "Question for support", "summary": messages[-1]["content"][:2000]}
     log.info("Sam school=%s tools=%s in=%s out=%s", school.id, out.looked_at, out.input_tokens, out.output_tokens)
     return out
+
+
+def _propose(db, school, user, role, name, args, out: SamReply) -> str:
+    """Run a propose_* builder. A proposal becomes a card for the user; what
+    Sam is told back is what the card says, and that nothing has changed."""
+    from fastapi import HTTPException
+    if user is None or role not in ("owner", "admin"):
+        return json.dumps({"cannot": "Only a school admin can make changes."})
+    if len(out.actions) >= 3:
+        return json.dumps({"cannot": "That's enough changes for one message; confirm these first."})
+    try:
+        prop = sam_actions.BUILDERS[name](db, school, user, role, args)
+    except sam_actions.ActionError as e:
+        return json.dumps({"cannot": str(e)})
+    except HTTPException as e:
+        db.rollback()
+        return json.dumps({"cannot": e.detail if isinstance(e.detail, str) else "That can't be done right now."})
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        log.exception("Sam proposal %s failed", name)
+        return json.dumps({"cannot": f"Something went wrong preparing that ({type(e).__name__})."})
+    out.actions.append(prop)
+    return json.dumps({
+        "shown_to_user_with_confirm_button": True, "title": prop["title"], "changes": prop["changes"],
+        "warnings": prop["warnings"], "nothing_changed_yet": True,
+    })
 
 
 def _block(b) -> dict:

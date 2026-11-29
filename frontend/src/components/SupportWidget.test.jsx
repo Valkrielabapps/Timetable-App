@@ -2,7 +2,7 @@ import React from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn(), samNext: vi.fn(() => Promise.resolve(null)) } }))
+vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn(), samConfirm: vi.fn(), samUndo: vi.fn(), samNext: vi.fn(() => Promise.resolve(null)) } }))
 import { api } from '../api'
 import SupportWidget from './SupportWidget'
 import { act } from 'react'
@@ -145,5 +145,68 @@ describe('SupportWidget', () => {
     act(() => askSam('What went wrong with my file?'))
     expect(await screen.findByText('Here is why.')).toBeInTheDocument()
     expect(screen.getByText('What went wrong with my file?')).toBeInTheDocument()
+  })
+
+  it('shows a change as a card, makes it on Confirm, and can undo it', async () => {
+    api.askSam.mockResolvedValue({
+      reply: 'Check these and press Confirm.', ticket: null,
+      actions: [{ token: 'tok', title: 'Add 2 sections', changes: ['Add Grade 6 A', 'Add Grade 6 B'], warnings: ['Already there, so left out: Grade 6 C'], undoable: true }],
+    })
+    api.samConfirm.mockResolvedValue({ message: 'Added 2 sections.', details: [], undo_token: 'undo-tok', navigate: null })
+    api.samUndo.mockResolvedValue({ message: 'Undone: removed 2 sections.', details: [] })
+    const onDataChanged = vi.fn()
+    render(<SupportWidget schoolId={3} onDataChanged={onDataChanged} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'add grade 6 A and B' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    const card = await screen.findByTestId('sam-action')
+    expect(card).toHaveTextContent('Add Grade 6 A')
+    expect(card).toHaveTextContent('Already there, so left out: Grade 6 C')
+    expect(api.samConfirm).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    expect(await screen.findByText('Added 2 sections.')).toBeInTheDocument()
+    expect(api.samConfirm).toHaveBeenCalledWith(3, 'tok')
+    expect(onDataChanged).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText('Undone: removed 2 sections.')).toBeInTheDocument()
+    expect(api.samUndo).toHaveBeenCalledWith(3, 'undo-tok')
+    expect(onDataChanged).toHaveBeenCalledTimes(2)
+    // Sam is told what happened to the card next time.
+    api.askSam.mockResolvedValue({ reply: 'OK.', ticket: null, actions: [] })
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'thanks' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByText('OK.')
+    const sent = api.askSam.mock.calls.at(-1)[1].messages
+    expect(sent[1].content).toContain('[Card "Add 2 sections": confirmed, then undone]')
+  })
+
+  it('cancelling a card changes nothing', async () => {
+    api.samConfirm.mockClear()
+    api.askSam.mockResolvedValue({ reply: 'Press Confirm.', ticket: null, actions: [{ token: 't', title: 'Add 1 subject', changes: ['Add Maths'], warnings: [] }] })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'add maths' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByTestId('sam-action')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByText('Cancelled. Nothing was changed.')).toBeInTheDocument()
+    expect(api.samConfirm).not.toHaveBeenCalled()
+  })
+
+  it('says why a confirmed change failed and lets the user try again', async () => {
+    api.askSam.mockResolvedValue({ reply: 'Press Confirm.', ticket: null, actions: [{ token: 't', title: 'Add 1 subject', changes: ['Add Maths'], warnings: [] }] })
+    api.samConfirm.mockImplementation(() => {
+      const failed = Promise.reject(new Error('410 That was a while ago. Ask Sam again and confirm the new one.'))
+      failed.catch(() => {})
+      return failed
+    })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'add maths' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByTestId('sam-action')
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    expect(await screen.findByText('That was a while ago. Ask Sam again and confirm the new one.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled()
   })
 })

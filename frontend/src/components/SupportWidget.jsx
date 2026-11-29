@@ -58,7 +58,7 @@ function transcript(messages) {
     .join('\n\n')
 }
 
-export default function SupportWidget({ schoolId, screen, onNavigate }) {
+export default function SupportWidget({ schoolId, screen, onNavigate, onDataChanged }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [form, setForm] = useState(null) // null | { category, subject, message }
   const [messages, setMessages] = useState([]) // { role, content, ticket?, error? }
@@ -133,7 +133,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate }) {
     try {
       const imp = recentImport()
       const res = await api.askSam(schoolId, {
-        messages: history.filter((m) => !m.error).map(({ role, content }) => ({ role, content: content.slice(0, 2000) })),
+        messages: history.filter((m) => !m.error).map((m) => ({ role: m.role, content: withCardNotes(m).slice(0, 2000) })),
         screen: screen || null,
         ...(imp && {
           recent_import: {
@@ -147,7 +147,15 @@ export default function SupportWidget({ schoolId, screen, onNavigate }) {
           },
         }),
       })
-      setMessages((prev) => [...prev, { role: 'assistant', content: res.reply, ticket: res.ticket || null }])
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: res.reply || 'Check this and press Confirm.',
+          ticket: res.ticket || null,
+          actions: (res.actions || []).map((a) => ({ ...a, state: 'pending' })),
+        },
+      ])
     } catch (err) {
       setMessages((prev) => [
         ...prev,
@@ -166,6 +174,35 @@ export default function SupportWidget({ schoolId, screen, onNavigate }) {
   }
 
   askRef.current = ask
+
+  // A change card's buttons. Index of the message and of the card in it.
+  function setCard(mi, ai, patch) {
+    setMessages((prev) =>
+      prev.map((m, i) => (i !== mi ? m : { ...m, actions: m.actions.map((a, j) => (j !== ai ? a : { ...a, ...patch })) })),
+    )
+  }
+
+  async function confirmCard(mi, ai, card) {
+    setCard(mi, ai, { state: 'working', error: null })
+    try {
+      const res = await api.samConfirm(schoolId, card.token)
+      setCard(mi, ai, { state: 'done', result: res })
+      onDataChanged?.()
+    } catch (err) {
+      setCard(mi, ai, { state: 'pending', error: (err.message || "That couldn't be done.").replace(/^\d{3}\s+/, '') })
+    }
+  }
+
+  async function undoCard(mi, ai, card) {
+    setCard(mi, ai, { state: 'working', error: null })
+    try {
+      const res = await api.samUndo(schoolId, card.result.undo_token)
+      setCard(mi, ai, { state: 'undone', result: res })
+      onDataChanged?.()
+    } catch (err) {
+      setCard(mi, ai, { state: 'done', error: (err.message || "That couldn't be undone.").replace(/^\d{3}\s+/, '') })
+    }
+  }
 
   function sendToSupport(ticket) {
     const convo = transcript(messages)
@@ -285,6 +322,23 @@ export default function SupportWidget({ schoolId, screen, onNavigate }) {
                         >
                           {m.role === 'assistant' && !m.error ? m.content.replace(/\*\*(.+?)\*\*/g, '$1') : m.content}
                         </div>
+                        {m.actions?.map((card, ai) => (
+                          <ActionCard
+                            key={ai}
+                            card={card}
+                            onConfirm={() => confirmCard(i, ai, card)}
+                            onCancel={() => setCard(i, ai, { state: 'cancelled' })}
+                            onUndo={() => undoCard(i, ai, card)}
+                            onShow={
+                              onNavigate && card.result?.navigate
+                                ? () => {
+                                    onNavigate(card.result.navigate.tab, card.result.navigate.subView || undefined)
+                                    setMenuOpen(false)
+                                  }
+                                : null
+                            }
+                          />
+                        ))}
                         {(m.ticket || m.error) && (
                           <button
                             type="button"
@@ -414,6 +468,103 @@ export default function SupportWidget({ schoolId, screen, onNavigate }) {
         {form && <TicketModal initial={form} schoolId={schoolId} onClose={() => setForm(null)} />}
       </AnimatePresence>
     </>
+  )
+}
+
+// What became of a message's change cards, added to it when the conversation
+// goes back to Sam, so Sam knows what was confirmed.
+function withCardNotes(m) {
+  if (!m.actions?.length) return m.content
+  const notes = m.actions.map((a) => {
+    const outcome = {
+      pending: 'not confirmed yet',
+      working: 'being done',
+      cancelled: 'cancelled by the user',
+      done: `confirmed: ${a.result?.message || 'done'}`,
+      undone: `confirmed, then undone`,
+    }[a.state]
+    return `[Card "${a.title}": ${outcome}]`
+  })
+  return `${m.content}\n${notes.join('\n')}`
+}
+
+function ActionCard({ card, onConfirm, onCancel, onUndo, onShow }) {
+  const { state, result } = card
+  const changes = card.changes || []
+  return (
+    <div className="mt-2 rounded-lg border border-slate-300 bg-white p-3 text-sm" data-testid="sam-action">
+      <p className="font-medium text-slate-900">{card.title}</p>
+      <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-slate-700">
+        {changes.slice(0, 8).map((c, k) => (
+          <li key={k}>{c}</li>
+        ))}
+        {changes.length > 8 && <li>and {changes.length - 8 + (card.more || 0)} more</li>}
+      </ul>
+      {card.warnings?.length > 0 && state !== 'done' && state !== 'undone' && (
+        <ul className="mt-2 space-y-0.5 rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
+          {card.warnings.map((w, k) => (
+            <li key={k}>{w}</li>
+          ))}
+        </ul>
+      )}
+      {card.error && <p className="mt-2 text-xs text-red-600">{card.error}</p>}
+
+      {(state === 'pending' || state === 'working') && (
+        <div className="mt-2.5 flex gap-2">
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={state === 'working'}
+            className="rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-700 disabled:opacity-50"
+          >
+            {state === 'working' ? 'Working…' : 'Confirm'}
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={state === 'working'}
+            className="rounded-md px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+      {state === 'cancelled' && <p className="mt-2 text-xs text-slate-500">Cancelled. Nothing was changed.</p>}
+      {(state === 'done' || state === 'undone') && result && (
+        <div className="mt-2 text-xs">
+          <p className="font-medium text-emerald-700" role="status">
+            {result.message}
+          </p>
+          {result.details?.length > 0 && (
+            <ul className="mt-1 list-disc pl-4 text-slate-600">
+              {result.details.map((d, k) => (
+                <li key={k}>{d}</li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-2 flex gap-2">
+            {state === 'done' && result.undo_token && (
+              <button
+                type="button"
+                onClick={onUndo}
+                className="rounded-md border border-slate-300 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Undo
+              </button>
+            )}
+            {onShow && (
+              <button
+                type="button"
+                onClick={onShow}
+                className="rounded-md border border-slate-300 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Show me
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 

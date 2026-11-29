@@ -1158,7 +1158,16 @@ function App() {
         </div>
       </div>
 
-      <SupportWidget schoolId={selectedSchoolId} screen={tab === 'entry' ? dataEntrySubView : tab} onNavigate={handleNavigate} />
+      <SupportWidget
+        schoolId={selectedSchoolId}
+        screen={tab === 'entry' ? dataEntrySubView : tab}
+        onNavigate={handleNavigate}
+        onDataChanged={() => {
+          // Sam changed something: show it everywhere straight away.
+          if (selectedSchoolId) loadSchoolData(selectedSchoolId)
+          reloadConstraints()
+        }}
+      />
       <UpgradePrompt isAdmin={isAdmin} onSeePlans={openBilling} />
 
       <AnimatePresence>

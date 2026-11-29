@@ -24,6 +24,7 @@ from app.core.rate_limit import check_ai_quota, check_quota
 from app.models.school import School
 from app.models.user import User
 from app.services import sam as sam_service
+from app.services import sam_actions
 
 from sqlalchemy.orm import Session
 
@@ -82,7 +83,7 @@ def ask_sam(
     try:
         answer = sam_service.ask(
             db, school, role, messages, screen=payload.screen, user_name=current_user.name,
-            recent_import=_trimmed(payload.recent_import),
+            recent_import=_trimmed(payload.recent_import), user=current_user,
         )
     except sam_service.SamUnavailable:
         raise HTTPException(
@@ -95,7 +96,7 @@ def ask_sam(
         raise HTTPException(
             status_code=503, detail="Sam ran into a problem answering that. Please raise a ticket and we'll look into it.",
         )
-    return {"reply": answer.reply, "ticket": answer.ticket}
+    return {"reply": answer.reply, "ticket": answer.ticket, "actions": answer.actions}
 
 
 def _trimmed(imp: RecentImport | None) -> dict | None:
@@ -116,3 +117,42 @@ def sam_next_step(
     panel. Counts only - no AI, so it costs nothing to show."""
     require_school_access(db, current_user, school_id, min_role="viewer", allow_locked=True)
     return sam_service.next_steps(db, db.get(School, school_id))
+
+
+class ActionIn(BaseModel):
+    token: str = Field(min_length=10, max_length=20000)
+
+
+@router.post("/{school_id}/sam/actions/confirm")
+def confirm_sam_action(
+    school_id: int,
+    payload: ActionIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Carry out a change Sam proposed and the admin confirmed."""
+    require_school_access(db, current_user, school_id, min_role="admin")
+    kind, data = sam_actions.read_token(payload.token, school_id, current_user.id)
+    if kind == "undo":
+        raise HTTPException(status_code=400, detail="That's an undo, not a change.")
+    check_quota(f"sam-action:{current_user.id}", limit=120, window_seconds=3600)
+    result = sam_actions.execute(db, db.get(School, school_id), current_user, kind, data)
+    log.info("Sam action %s done for school %s by user %s", kind, school_id, current_user.id)
+    return result
+
+
+@router.post("/{school_id}/sam/actions/undo")
+def undo_sam_action(
+    school_id: int,
+    payload: ActionIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Put back a change Sam made, while the undo is still fresh."""
+    require_school_access(db, current_user, school_id, min_role="admin")
+    kind, data = sam_actions.read_token(payload.token, school_id, current_user.id)
+    if kind != "undo":
+        raise HTTPException(status_code=400, detail="That isn't an undo.")
+    result = sam_actions.undo(db, db.get(School, school_id), current_user, data)
+    log.info("Sam undo %s for school %s by user %s", data.get("op"), school_id, current_user.id)
+    return result
