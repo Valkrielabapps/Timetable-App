@@ -4,7 +4,14 @@ import { api } from '../api'
 
 /**
  * Floating help button, bottom-right of every signed-in screen. Clicking it
- * opens a small menu:
+ * opens a panel with Sam, the in-app helper (POST /api/schools/{id}/sam):
+ * people ask their doubts and Sam answers from the help guide and, read-only,
+ * from their own school. When Sam can't help it offers a ticket, pre-filled
+ * with the conversation, which the user can check and send. The conversation
+ * lives here only (closing the panel keeps it; reloading the page starts
+ * over); nothing is stored on the server.
+ *
+ * Below the chat, and on their own before a school exists (Sam needs one):
  *
  *   - Raise a support ticket: a form that's emailed to the support inbox
  *     (POST /api/support/tickets; Reply-To is the user, so replies go
@@ -31,18 +38,44 @@ const CATEGORIES = [
   { value: 'other', label: 'Other' },
 ]
 
-export default function SupportWidget({ schoolId }) {
+// Starter questions for the screen the user is on.
+const SUGGESTIONS = {
+  timetable: ['Why did my timetable fail to generate?', 'How do I move a lesson?', "Who's free in period 3 on Monday?"],
+  constraints: ['How do I write a rule?', "What's the difference between a must and a preference?", 'Can I paste several rules at once?'],
+  plan: ['How do I copy a plan to other sections?', 'How do I set up an elective block?', 'Can I fill in every class from a file?'],
+  teachers: ['How do I import my staff list?', 'How do I mark when a teacher is unavailable?', 'What are short forms?'],
+  subjects: ['How do I split a lab into batches?', 'How do I import my subjects?', 'What are short forms?'],
+  setup: ['How do I add breaks?', "Can I start from last year's timetable?", 'How do I make some grades finish early?'],
+  settings: ['How do I pay for a plan?', 'How do I invite a colleague?', 'Where are my invoices?'],
+}
+const DEFAULT_SUGGESTIONS = ['How do I set up my school?', 'Is my school ready to generate a timetable?', 'How do I arrange cover for an absent teacher?']
+
+function transcript(messages) {
+  return messages
+    .filter((m) => !m.error)
+    .map((m) => `${m.role === 'user' ? 'Me' : 'Sam'}: ${m.content}`)
+    .join('\n\n')
+}
+
+export default function SupportWidget({ schoolId, screen }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [form, setForm] = useState(null) // null | { category, subject, message }
+  const [messages, setMessages] = useState([]) // { role, content, ticket?, error? }
+  const [draft, setDraft] = useState('')
+  const [thinking, setThinking] = useState(false)
   const menuRef = useRef(null)
+  const endRef = useRef(null)
+  const inputRef = useRef(null)
+  const canAsk = schoolId != null
 
   useEffect(() => {
     if (!menuOpen) return undefined
     function onDown(e) {
+      if (form) return
       if (menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false)
     }
     function onKey(e) {
-      if (e.key === 'Escape') setMenuOpen(false)
+      if (e.key === 'Escape' && !form) setMenuOpen(false)
     }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
@@ -50,16 +83,51 @@ export default function SupportWidget({ schoolId }) {
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [menuOpen])
+  }, [menuOpen, form])
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView?.({ block: 'end' })
+  }, [messages, thinking])
+
+  useEffect(() => {
+    if (menuOpen && canAsk) inputRef.current?.focus()
+  }, [menuOpen, canAsk])
 
   function openTicket(preset = {}) {
-    setMenuOpen(false)
     setForm({ category: 'question', subject: '', message: '', ...preset })
+  }
+
+  async function ask(text) {
+    const question = text.trim()
+    if (!question || thinking || !canAsk) return
+    const history = [...messages, { role: 'user', content: question }]
+    setMessages(history)
+    setDraft('')
+    setThinking(true)
+    try {
+      const res = await api.askSam(schoolId, {
+        messages: history.filter((m) => !m.error).map(({ role, content }) => ({ role, content: content.slice(0, 2000) })),
+        screen: screen || null,
+      })
+      setMessages((prev) => [...prev, { role: 'assistant', content: res.reply, ticket: res.ticket || null }])
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        { role: 'assistant', error: true, content: err.message || "Sam couldn't answer just now. You can raise a ticket instead." },
+      ])
+    } finally {
+      setThinking(false)
+    }
+  }
+
+  function sendToSupport(ticket) {
+    const convo = transcript(messages)
+    const message = `${ticket?.summary ? `${ticket.summary}\n\n` : ''}--- Conversation with Sam ---\n${convo}`.slice(0, 5000)
+    openTicket({ subject: (ticket?.subject || 'Question from the app').slice(0, 150), message })
   }
 
   function scheduleCall() {
     if (BOOKING_URL) {
-      setMenuOpen(false)
       window.open(BOOKING_URL, '_blank', 'noopener,noreferrer')
     } else {
       openTicket({
@@ -69,6 +137,8 @@ export default function SupportWidget({ schoolId }) {
       })
     }
   }
+
+  const suggestions = SUGGESTIONS[screen] || DEFAULT_SUGGESTIONS
 
   return (
     <>
@@ -80,46 +150,171 @@ export default function SupportWidget({ schoolId }) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.98 }}
               transition={{ duration: 0.15, ease: 'easeOut' }}
-              role="menu"
-              className="w-72 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
+              role="dialog"
+              aria-label={canAsk ? 'Ask Sam' : 'Help'}
+              className={`flex w-[min(23rem,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl ${canAsk ? 'h-[min(34rem,calc(100vh-7rem))]' : ''}`}
             >
-              <div className="border-b border-slate-100 px-4 py-3">
-                <p className="text-sm font-semibold">Need help?</p>
-                <p className="mt-0.5 text-xs text-slate-500">We usually reply within one working day.</p>
+              <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3">
+                <span aria-hidden="true" className="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-neutral-900 text-sm font-semibold text-white">
+                  {canAsk ? 'S' : '?'}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold">{canAsk ? 'Sam' : 'Need help?'}</p>
+                  <p className="text-xs text-slate-500">
+                    {canAsk ? 'Ask anything about using Rivelle' : 'We usually reply within one working day.'}
+                  </p>
+                </div>
+                {canAsk && messages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMessages([])}
+                    disabled={thinking}
+                    className="rounded-md px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    New chat
+                  </button>
+                )}
               </div>
-              <MenuItem
-                icon={<path d="M4 6h16v12H4zM4 7l8 6 8-6" />}
-                title="Raise a support ticket"
-                body="Tell us what's wrong or what you need"
-                onClick={() => openTicket()}
-              />
-              <MenuItem
-                icon={
+
+              {canAsk && (
+                <>
+                  <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3" aria-live="polite">
+                    {messages.length === 0 && (
+                      <div>
+                        <p className="text-sm text-slate-700">
+                          Hi, I'm Sam. Ask me how to do something in Rivelle, or about your school's setup and timetable.
+                        </p>
+                        <div className="mt-3 flex flex-col items-start gap-2">
+                          {suggestions.map((q) => (
+                            <button
+                              key={q}
+                              type="button"
+                              onClick={() => ask(q)}
+                              className="rounded-full border border-slate-200 px-3 py-1.5 text-left text-xs text-slate-700 hover:border-slate-300 hover:bg-slate-50"
+                            >
+                              {q}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {messages.map((m, i) => (
+                      <div key={i} className={m.role === 'user' ? 'flex justify-end' : ''}>
+                        <div
+                          className={
+                            m.role === 'user'
+                              ? 'max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-neutral-900 px-3 py-2 text-sm text-white'
+                              : m.error
+                                ? 'rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700'
+                                : 'whitespace-pre-wrap text-sm leading-relaxed text-slate-800'
+                          }
+                        >
+                          {m.role === 'assistant' && !m.error ? m.content.replace(/\*\*(.+?)\*\*/g, '$1') : m.content}
+                        </div>
+                        {(m.ticket || m.error) && (
+                          <button
+                            type="button"
+                            onClick={() => sendToSupport(m.ticket)}
+                            className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            Send this to the support team
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {thinking && (
+                      <p className="text-sm text-slate-400" role="status">
+                        Sam is thinking…
+                      </p>
+                    )}
+                    <div ref={endRef} />
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      ask(draft)
+                    }}
+                    className="flex items-end gap-2 border-t border-slate-100 px-3 py-3"
+                  >
+                    <label htmlFor="sam-input" className="sr-only">
+                      Your question
+                    </label>
+                    <textarea
+                      id="sam-input"
+                      ref={inputRef}
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault()
+                          ask(draft)
+                        }
+                      }}
+                      rows={1}
+                      maxLength={2000}
+                      placeholder="Why can't I generate a timetable?"
+                      className="max-h-28 min-h-[38px] flex-1 resize-none rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={thinking || !draft.trim()}
+                      className="h-[38px] rounded-md bg-neutral-900 px-3 text-sm font-medium text-white hover:bg-neutral-700 disabled:opacity-40"
+                    >
+                      Send
+                    </button>
+                  </form>
+                </>
+              )}
+
+              <div className={canAsk ? 'flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-100 bg-slate-50 px-4 py-2 text-xs' : ''}>
+                {canAsk ? (
                   <>
-                    <circle cx="12" cy="12" r="9" />
-                    <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01" />
+                    <button type="button" onClick={() => openTicket()} className="text-slate-600 hover:text-slate-900">
+                      Raise a support ticket
+                    </button>
+                    <a href="/support" target="_blank" rel="noopener noreferrer" className="text-slate-600 hover:text-slate-900">
+                      Help & FAQ
+                    </a>
+                    <button type="button" onClick={scheduleCall} className="text-slate-600 hover:text-slate-900">
+                      Schedule a call
+                    </button>
                   </>
-                }
-                title="Help & FAQ"
-                body="Answers to common questions"
-                external
-                onClick={() => {
-                  setMenuOpen(false)
-                  window.open('/support', '_blank', 'noopener,noreferrer')
-                }}
-              />
-              <MenuItem
-                icon={
-                  <>
-                    <rect x="4" y="5" width="16" height="15" rx="2" />
-                    <path d="M8 3v4M16 3v4M4 10h16" />
-                  </>
-                }
-                title="Schedule a call"
-                body="Talk to us about setup or your timetable"
-                external={Boolean(BOOKING_URL)}
-                onClick={scheduleCall}
-              />
+                ) : (
+                  <div role="menu">
+                    <MenuItem
+                      icon={<path d="M4 6h16v12H4zM4 7l8 6 8-6" />}
+                      title="Raise a support ticket"
+                      body="Tell us what's wrong or what you need"
+                      onClick={() => openTicket()}
+                    />
+                    <MenuItem
+                      icon={
+                        <>
+                          <circle cx="12" cy="12" r="9" />
+                          <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01" />
+                        </>
+                      }
+                      title="Help & FAQ"
+                      body="Answers to common questions"
+                      external
+                      onClick={() => window.open('/support', '_blank', 'noopener,noreferrer')}
+                    />
+                    <MenuItem
+                      icon={
+                        <>
+                          <rect x="4" y="5" width="16" height="15" rx="2" />
+                          <path d="M8 3v4M16 3v4M4 10h16" />
+                        </>
+                      }
+                      title="Schedule a call"
+                      body="Talk to us about setup or your timetable"
+                      external={Boolean(BOOKING_URL)}
+                      onClick={scheduleCall}
+                    />
+                  </div>
+                )}
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -127,7 +322,7 @@ export default function SupportWidget({ schoolId }) {
         <button
           onClick={() => setMenuOpen((v) => !v)}
           aria-expanded={menuOpen}
-          aria-label={menuOpen ? 'Close help menu' : 'Open help menu'}
+          aria-label={menuOpen ? 'Close help' : canAsk ? 'Ask Sam' : 'Open help menu'}
           className="flex h-12 items-center gap-2 rounded-full bg-neutral-900 pl-4 pr-5 text-sm font-medium text-white shadow-lg shadow-black/20 transition-transform hover:scale-[1.03] hover:bg-neutral-800 active:scale-95"
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -137,7 +332,7 @@ export default function SupportWidget({ schoolId }) {
               <path d="M21 12a8 8 0 0 1-11.8 7L4 20l1-4.6A8 8 0 1 1 21 12Z" />
             )}
           </svg>
-          {menuOpen ? 'Close' : 'Help'}
+          {menuOpen ? 'Close' : canAsk ? 'Ask Sam' : 'Help'}
         </button>
       </div>
 

@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     # constraint phrasing) without a deploy. Unversioned alias on purpose:
     # it tracks the current Haiku 4.5 snapshot rather than pinning one.
     llm_model: str = "claude-haiku-4-5"
+    # Sam, the in-app helper (app/services/sam.py). Its own setting so the
+    # helper can move to a different model than rule reading. SAM_MODEL.
+    sam_model: str = "claude-haiku-5-5"
 
     # Rate limiting, on by default. Turned off in the test suite (see
     # tests/conftest.py), which signs up dozens of users from one client and

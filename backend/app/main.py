@@ -33,6 +33,7 @@ from app.routers import (
     plans,
     periods,
     rooms,
+    sam,
     schools,
     setup_extraction,
     solver,
@@ -126,6 +127,7 @@ app.include_router(plans.router)
 app.include_router(admin.router)
 app.include_router(outreach.router)
 app.include_router(short_forms.router)
+app.include_router(sam.router)
 
 
 @app.on_event("startup")
