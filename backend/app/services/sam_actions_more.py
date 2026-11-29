@@ -522,11 +522,10 @@ def _undo_version_back(db, school, user, data):
 
 def _cover_date(value) -> date:
     today = datetime.now(_TZ).date()
-    v = str(value or "today").strip().lower()
-    if v in ("today", "now"):
-        return today
-    if v == "tomorrow":
-        return today + timedelta(days=1)
+    from app.services.sam_language import DATE_WORDS
+    v = " ".join(str(value or "today").strip().lower().split())
+    if v in DATE_WORDS:
+        return today + timedelta(days=DATE_WORDS[v])
     try:
         return date.fromisoformat(v)
     except ValueError:

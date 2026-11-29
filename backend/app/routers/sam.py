@@ -31,7 +31,9 @@ from sqlalchemy.orm import Session
 router = APIRouter(prefix="/api/schools", tags=["sam"])
 log = logging.getLogger(__name__)
 
-MAX_MESSAGES = 20
+# The last this-many messages go to Sam word for word; anything older is kept
+# as a short record (see _earlier), so a long chat keeps its thread.
+MAX_MESSAGES = 30
 
 
 class SamMessage(BaseModel):
@@ -58,10 +60,12 @@ class Attachment(BaseModel):
 
 
 class SamIn(BaseModel):
-    messages: list[SamMessage] = Field(min_length=1, max_length=40)
+    messages: list[SamMessage] = Field(min_length=1, max_length=200)
     # Which screen the user is on (dashboard, setup, teachers, ...).
     screen: str | None = Field(default=None, max_length=30)
     recent_import: RecentImport | None = None
+    # The language to reply in ("en" for now; see app/services/sam_language.py).
+    language: str | None = Field(default=None, max_length=5)
     # A file attached to the latest message: its name and type only.
     attachment: Attachment | None = None
 
@@ -76,7 +80,9 @@ def ask_sam(
     # Viewers can ask too (Sam only looks), and so can a locked school:
     # "how do I pay?" is a fair question when the trial has ended.
     role = require_school_access(db, current_user, school_id, min_role="viewer", allow_locked=True)
-    messages = [m.model_dump() for m in payload.messages][-MAX_MESSAGES:]
+    everything = [m.model_dump() for m in payload.messages]
+    messages = everything[-MAX_MESSAGES:]
+    earlier = _earlier(everything[:-MAX_MESSAGES])
     while messages and messages[0]["role"] != "user":
         messages.pop(0)
     if not messages or messages[-1]["role"] != "user":
@@ -93,6 +99,7 @@ def ask_sam(
             db, school, role, messages, screen=payload.screen, user_name=current_user.name,
             recent_import=_trimmed(payload.recent_import), user=current_user,
             attachment=payload.attachment.model_dump() if payload.attachment else None,
+            earlier=earlier, language=payload.language,
         )
     except sam_service.SamUnavailable:
         raise HTTPException(
@@ -106,7 +113,7 @@ def ask_sam(
             status_code=503, detail="Sam ran into a problem answering that. Please raise a ticket and we'll look into it.",
         )
     return {"reply": answer.reply, "ticket": answer.ticket, "actions": answer.actions,
-            "open_import": answer.open_import}
+            "open_import": answer.open_import, "choices": answer.choices}
 
 
 def _trimmed(imp: RecentImport | None) -> dict | None:
@@ -166,3 +173,19 @@ def undo_sam_action(
     result = sam_actions.undo(db, db.get(School, school_id), current_user, data)
     log.info("Sam undo %s for school %s by user %s", data.get("op"), school_id, current_user.id)
     return result
+
+
+def _earlier(older: list[dict]) -> str | None:
+    """The start of a long chat, kept short: what they asked, and how each
+    change card ended. No AI call - just their own words, trimmed."""
+    if not older:
+        return None
+    lines = []
+    for m in older:
+        text = " ".join(m["content"].split())
+        if m["role"] == "user":
+            lines.append("They asked: " + text[:160])
+        else:
+            cards = [ln for ln in m["content"].splitlines() if ln.startswith("[Card ")]
+            lines += cards[:3]
+    return "\n".join(lines[-40:])[:4000] or None

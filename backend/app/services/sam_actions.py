@@ -35,6 +35,7 @@ from app.models.school import (
 )
 from app.models.user import User
 from app.services import aliases as _aliases
+from app.services import sam_language as _lang
 from app.services.timetable_structure import lesson_numbers
 
 AUDIENCE = "sam-action"
@@ -148,6 +149,8 @@ def _resolve_named(db: Session, school_id: int, model, kind: str, name: str):
     """One subject or teacher by name: exact, a confirmed short form, then a
     single close spelling. Raises ActionError with suggestions otherwise."""
     rows = db.query(model).filter(model.school_id == school_id).all()
+    if kind == "teacher":
+        name = _lang.strip_honorifics(str(name or ""))
     q = " ".join(str(name or "").split()).lower()
     if not q:
         raise ActionError(f"Which {kind}?")
@@ -173,6 +176,8 @@ def _day(value) -> int:
     v = str(value).strip().lower()
     if v.isdigit() and 0 <= int(v) <= 6:
         return int(v)
+    if v in _lang.DAY_WORDS:
+        return _lang.DAY_WORDS[v]
     for i, d in enumerate(_DAYS):
         if d.lower().startswith(v[:3]) and len(v) >= 2:
             return i
@@ -703,10 +708,18 @@ TOOL_SPECS = {
 }
 
 
+UNDERSTOOD = {
+    "type": "string",
+    "description": ("In one short, plain sentence, what you understood they want, in their terms, e.g. "
+                    "'Ravi can't take any class on Friday after lunch.' Shown at the top of the card."),
+}
+
+
 def tools() -> list[dict]:
     return [
         {"name": name, "description": desc + " Shows the user a card to confirm; changes nothing by itself.",
-         "input_schema": {"type": "object", "properties": props, "required": req}}
+         "input_schema": {"type": "object", "properties": {"understood": UNDERSTOOD, **props},
+                          "required": ["understood", *req]}}
         for name, (desc, props, req) in TOOL_SPECS.items()
     ]
 

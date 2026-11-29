@@ -88,7 +88,7 @@ def test_answers_from_the_guide_with_the_screen_in_context(client, fake_ai):
     replies.append(_resp(_text("Go to Teachers and click Add teacher.")))
     r = _ask(client, h, sid, screen="teachers")
     assert r.status_code == 200, r.text
-    assert r.json() == {"reply": "Go to Teachers and click Add teacher.", "ticket": None, "actions": [], "open_import": None}
+    assert r.json() == {"reply": "Go to Teachers and click Add teacher.", "ticket": None, "actions": [], "open_import": None, "choices": None}
     system = " ".join(b["text"] for b in calls[0]["system"])
     assert "Rivelle help guide" in system and "They're on Teachers right now" in system
     assert calls[0]["model"] == settings.sam_model

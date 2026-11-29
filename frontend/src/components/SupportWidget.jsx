@@ -73,7 +73,9 @@ function transcript(messages) {
 export default function SupportWidget({ schoolId, screen, onNavigate, onDataChanged }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [form, setForm] = useState(null) // null | { category, subject, message }
-  const [messages, setMessages] = useState([]) // { role, content, ticket?, error? }
+  // { role, content, ticket?, error?, actions?, choices? } - kept per school
+  // in this browser, so the thread survives a reload (see loadChat).
+  const [messages, setMessages] = useState(() => loadChat(schoolId))
   const [draft, setDraft] = useState('')
   const [thinking, setThinking] = useState(false)
   const [nextStep, setNextStep] = useState(null)
@@ -86,6 +88,17 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   const endRef = useRef(null)
   const inputRef = useRef(null)
   const canAsk = schoolId != null
+
+  // Another school picked: its own conversation.
+  const chatSchool = useRef(schoolId)
+  useEffect(() => {
+    if (chatSchool.current === schoolId) return
+    chatSchool.current = schoolId
+    setMessages(loadChat(schoolId))
+  }, [schoolId])
+  useEffect(() => {
+    if (chatSchool.current === schoolId) saveChat(schoolId, messages)
+  }, [schoolId, messages])
 
   useEffect(() => {
     if (!menuOpen) return undefined
@@ -151,7 +164,13 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
     try {
       const imp = recentImport()
       const res = await api.askSam(schoolId, {
-        messages: history.filter((m) => !m.error).map((m) => ({ role: m.role, content: withCardNotes(m).slice(0, 2000) })),
+        // The whole thread (the server keeps the latest word for word and a
+        // short record of the rest).
+        messages: history
+          .filter((m) => !m.error)
+          .slice(-80)
+          .map((m) => ({ role: m.role, content: withCardNotes(m).slice(0, 2000) })),
+        language: 'en',
         screen: screen || null,
         ...(file && { attachment: { name: file.name.slice(0, 200), type: file.type || null, size: file.size } }),
         ...(imp && {
@@ -172,7 +191,8 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
           role: 'assistant',
           content: res.reply || 'Check this and press Confirm.',
           ticket: res.ticket || null,
-          actions: (res.actions || []).map((a) => ({ ...a, state: 'pending' })),
+          actions: (res.actions || []).map((a) => ({ ...a, state: 'pending', at: Date.now() })),
+          choices: res.choices?.options?.length ? res.choices : null,
           importOffer: res.open_import && file ? { kind: res.open_import, file } : null,
         },
       ])
@@ -361,6 +381,20 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                             }
                           />
                         ))}
+                        {m.choices && i === messages.length - 1 && !thinking && (
+                          <div className="mt-2 flex flex-wrap gap-2" data-testid="sam-choices">
+                            {m.choices.options.map((o) => (
+                              <button
+                                key={o}
+                                type="button"
+                                onClick={() => ask(o)}
+                                className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 hover:border-slate-400 hover:bg-slate-50"
+                              >
+                                {o}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         {m.importOffer && (
                           <div className="mt-2 rounded-lg border border-slate-300 bg-white p-3 text-sm" data-testid="sam-import">
                             <p className="font-medium text-slate-900">
@@ -555,6 +589,43 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   )
 }
 
+// The conversation, kept per school in this browser. Files aren't kept (an
+// offer to open one can't come back), and a card that was waiting for
+// Confirm long enough for its token to run out comes back as expired.
+const CHAT_KEY = (schoolId) => `rivelle:sam:${schoolId}`
+const CARD_LIFE_MS = 14 * 60 * 1000
+
+function loadChat(schoolId) {
+  if (schoolId == null) return []
+  try {
+    const raw = window.localStorage.getItem(CHAT_KEY(schoolId))
+    const saved = raw ? JSON.parse(raw) : []
+    if (!Array.isArray(saved)) return []
+    const now = Date.now()
+    return saved.map((m) => ({
+      ...m,
+      actions: m.actions?.map((a) =>
+        ['pending', 'checking', 'working'].includes(a.state) && !(a.at && now - a.at < CARD_LIFE_MS)
+          ? { ...a, state: 'expired' }
+          : a.state === 'working' ? { ...a, state: 'pending' } : a,
+      ),
+    }))
+  } catch {
+    return []
+  }
+}
+
+function saveChat(schoolId, messages) {
+  if (schoolId == null) return
+  try {
+    const keep = messages.slice(-100).map(({ file, importOffer, ...m }) => m) // eslint-disable-line no-unused-vars
+    if (keep.length) window.localStorage.setItem(CHAT_KEY(schoolId), JSON.stringify(keep))
+    else window.localStorage.removeItem(CHAT_KEY(schoolId))
+  } catch {
+    // Storage full or blocked: the chat still works for this visit.
+  }
+}
+
 // What became of a message's change cards, added to it when the conversation
 // goes back to Sam, so Sam knows what was confirmed.
 function withCardNotes(m) {
@@ -563,6 +634,7 @@ function withCardNotes(m) {
     const outcome = {
       pending: 'not confirmed yet',
       checking: 'not confirmed yet',
+      expired: 'not confirmed in time, nothing changed',
       working: 'being done',
       cancelled: 'cancelled by the user',
       done: `confirmed: ${a.result?.message || 'done'}`,
@@ -581,6 +653,12 @@ function ActionCard({ card, onConfirm, onCancel, onUndo, onShow, onCheck, onBack
       className={`mt-2 rounded-lg border bg-white p-3 text-sm ${card.danger ? 'border-red-300' : 'border-slate-300'}`}
       data-testid="sam-action"
     >
+      {card.understood && (
+        <p className="mb-1.5 text-xs text-slate-600">
+          <span className="font-medium text-slate-800">What I understood: </span>
+          {card.understood}
+        </p>
+      )}
       <p className="font-medium text-slate-900">{card.title}</p>
       <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-slate-700">
         {changes.slice(0, 8).map((c, k) => (
@@ -637,6 +715,9 @@ function ActionCard({ card, onConfirm, onCancel, onUndo, onShow, onCheck, onBack
         </div>
       )}
       {state === 'cancelled' && <p className="mt-2 text-xs text-slate-500">Cancelled. Nothing was changed.</p>}
+      {state === 'expired' && (
+        <p className="mt-2 text-xs text-slate-500">This wasn’t confirmed in time, so nothing was changed. Ask again if you still want it.</p>
+      )}
       {(state === 'done' || state === 'undone') && result && (
         <div className="mt-2 text-xs">
           <p className="font-medium text-emerald-700" role="status">

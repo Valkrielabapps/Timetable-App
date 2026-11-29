@@ -1,6 +1,6 @@
 import React from 'react'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn(), samConfirm: vi.fn(), samUndo: vi.fn(), samNext: vi.fn(() => Promise.resolve(null)), bulkImportPreview: vi.fn(), bulkImportTemplateUrl: vi.fn(() => '#') } }))
 import { api } from '../api'
@@ -9,6 +9,8 @@ import { act } from 'react'
 import { askSam, reportImport, _resetSamBus } from '../lib/samBus'
 
 describe('SupportWidget', () => {
+  beforeEach(() => window.localStorage.clear())
+
   it('opens the menu with the three help options before a school exists', () => {
     render(<SupportWidget schoolId={null} />)
     fireEvent.click(screen.getByRole('button', { name: 'Open help menu' }))
@@ -73,6 +75,7 @@ describe('SupportWidget', () => {
     expect(api.askSam).toHaveBeenCalledWith(3, {
       messages: [{ role: 'user', content: 'How do I import my staff list?' }],
       screen: 'teachers',
+      language: 'en',
     })
     // A follow-up carries the whole conversation.
     api.askSam.mockResolvedValue({ reply: 'Yes, Excel works.', ticket: null })
@@ -258,5 +261,52 @@ describe('SupportWidget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open' }))
     expect(screen.getByRole('dialog', { name: 'Upload your staff list' })).toBeInTheDocument()
     await waitFor(() => expect(api.bulkImportPreview).toHaveBeenCalledWith('teachers', 3, file))
+  })
+
+  it('asks a focused question with options to tap', async () => {
+    api.askSam.mockResolvedValueOnce({ reply: 'Which day is Anil away?', ticket: null, actions: [], choices: { question: 'Which day?', options: ['Today', 'Tomorrow'] } })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'anil sir leave' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    const chips = await screen.findByTestId('sam-choices')
+    api.askSam.mockResolvedValueOnce({ reply: 'Got it, tomorrow.', ticket: null, actions: [] })
+    fireEvent.click(within(chips).getByRole('button', { name: 'Tomorrow' }))
+    expect(await screen.findByText('Got it, tomorrow.')).toBeInTheDocument()
+    expect(api.askSam.mock.calls.at(-1)[1].messages.at(-1)).toEqual({ role: 'user', content: 'Tomorrow' })
+    expect(api.askSam.mock.calls.at(-1)[1].language).toBe('en')
+    expect(screen.queryByTestId('sam-choices')).not.toBeInTheDocument()
+  })
+
+  it('shows what Sam understood at the top of a change card', async () => {
+    api.askSam.mockResolvedValueOnce({ reply: 'Check it.', ticket: null, actions: [{ token: 't', title: 'Add 1 subject', understood: 'You want a new subject called Hindi.', changes: ['Add Hindi'], warnings: [] }] })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'hindi subject add karo' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    const card = await screen.findByTestId('sam-action')
+    expect(card).toHaveTextContent('What I understood: You want a new subject called Hindi.')
+  })
+
+  it('keeps the conversation after a reload, with old unconfirmed cards marked expired', async () => {
+    api.askSam.mockResolvedValueOnce({ reply: 'Check it.', ticket: null, actions: [{ token: 't', title: 'Add 1 subject', changes: ['Add Maths'], warnings: [] }] })
+    const first = render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'add maths' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByTestId('sam-action')
+    first.unmount()
+    // A fresh page, 20 minutes later.
+    const realNow = Date.now
+    Date.now = () => realNow() + 20 * 60 * 1000
+    try {
+      render(<SupportWidget schoolId={3} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+      expect(screen.getByText('add maths')).toBeInTheDocument()
+      expect(screen.getByText(/wasn’t confirmed in time/)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument()
+    } finally {
+      Date.now = realNow
+    }
   })
 })
