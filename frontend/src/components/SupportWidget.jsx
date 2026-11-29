@@ -113,7 +113,14 @@ export default function SupportWidget({ schoolId, screen }) {
     } catch (err) {
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', error: true, content: err.message || "Sam couldn't answer just now. You can raise a ticket instead." },
+        {
+          role: 'assistant',
+          error: true,
+          // A bare status ("500") means the server had nothing to say; say it plainly.
+          content: err.message && !/^\d{3}\s*$/.test(err.message.trim())
+            ? err.message
+            : "Sam couldn't answer just now. Try again in a minute, or send this to the support team.",
+        },
       ])
     } finally {
       setThinking(false)

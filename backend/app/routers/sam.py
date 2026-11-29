@@ -10,6 +10,7 @@ a question about where a button is shouldn't use up the 10 AI actions a
 school on its free period has for reading files and rules. It still counts
 against the whole site's AI ceiling, so the bill stays capped.
 """
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -27,6 +28,7 @@ from app.services import sam as sam_service
 from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/api/schools", tags=["sam"])
+log = logging.getLogger(__name__)
 
 MAX_MESSAGES = 20
 
@@ -71,5 +73,12 @@ def ask_sam(
     except sam_service.SamUnavailable:
         raise HTTPException(
             status_code=503, detail="Sam couldn't answer just now. Try again in a minute, or raise a ticket.",
+        )
+    except Exception:
+        # Anything unexpected: the traceback goes to the logs, the user gets
+        # a sentence and the ticket button rather than a bare "500".
+        log.exception("Sam failed for school %s", school_id)
+        raise HTTPException(
+            status_code=503, detail="Sam ran into a problem answering that. Please raise a ticket and we'll look into it.",
         )
     return {"reply": answer.reply, "ticket": answer.ticket}
