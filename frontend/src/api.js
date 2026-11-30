@@ -250,6 +250,7 @@ export const api = {
     },
     triageRuleEvent: (id, triage) => request(`/admin/rule-events/${id}`, { method: 'PATCH', body: JSON.stringify({ triage }) }),
     // Where schools get stuck (backend app/services/problem_log.py).
+    sam: (days = 30) => get(`/admin/sam?days=${days}`),
     problems: (params = {}) => {
       const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString()
       return get(`/admin/problems${qs ? `?${qs}` : ''}`)

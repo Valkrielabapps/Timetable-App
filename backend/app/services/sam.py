@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextvars
 import difflib
+import time
 import json
 import logging
 import pathlib
@@ -62,6 +63,8 @@ SCREENS = {
 }
 
 MAX_TOOL_ROUNDS = 6
+PROVIDER_TIMEOUT = 25.0  # seconds, one call to the AI service
+TURN_DEADLINE = 45.0  # seconds, a whole answer with its lookups (the browser waits 60)
 MAX_TOKENS = 600
 _LIST_CAP = 25
 
@@ -613,6 +616,8 @@ class SamReply:
     buttons: list[dict] = field(default_factory=list)
     # Changes Sam tried to prepare but couldn't, and why ({title, reason}).
     blocked: list[dict] = field(default_factory=list)
+    # Lookups that failed this turn (counted apart from AI-service failures).
+    tool_errors: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
 
@@ -623,7 +628,10 @@ class SamUnavailable(Exception):
 
 def _client():
     import anthropic
-    return anthropic.Anthropic(api_key=settings.anthropic_api_key, max_retries=2)
+    # Each call gives up after PROVIDER_TIMEOUT seconds (retried twice on a
+    # dropped connection or an overloaded service); the whole turn after
+    # TURN_DEADLINE.
+    return anthropic.Anthropic(api_key=settings.anthropic_api_key, max_retries=2, timeout=PROVIDER_TIMEOUT)
 
 
 def ask(db: Session, school: School, role: str, messages: list[dict], screen: str | None = None,
@@ -668,7 +676,14 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
                else "Only an admin can upload files; say so.")
         )
     out = SamReply(reply="")
+    started = time.monotonic()
     for _ in range(MAX_TOOL_ROUNDS + 1):
+        if time.monotonic() - started > TURN_DEADLINE:
+            log.warning("Sam turn for school %s ran past %ss", school.id, TURN_DEADLINE)
+            out.reply = ("That's taking me too long to work out. Could you ask in a simpler way, or do it in "
+                         "the app? If it keeps happening, send it to the support team.")
+            out.tool_errors += 1
+            break
         try:
             resp = client.messages.create(
                 model=settings.sam_model, max_tokens=MAX_TOKENS, system=system, tools=tools, messages=convo,
@@ -740,6 +755,7 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
                 except Exception as e:
                     log.exception("Sam tool %s failed", call.name)
                     content, is_error = json.dumps({"error": "couldn't look that up just now"}), True
+                    out.tool_errors += 1
             out.looked_at.append(call.name)
             results.append({"type": "tool_result", "tool_use_id": call.id, "content": content, "is_error": is_error})
         convo.append({"role": "user", "content": results})
@@ -757,6 +773,9 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
                                      bool(out.actions),
                                      any(a.get("kind") in ("move_lesson", "generate") for a in out.actions))
     log.info("Sam school=%s tools=%s in=%s out=%s", school.id, out.looked_at, out.input_tokens, out.output_tokens)
+    from app.services import sam_audit
+    sam_audit.count(school.id, questions=1, input_tokens=out.input_tokens, output_tokens=out.output_tokens,
+                    lookups=len(out.looked_at), proposals=len(out.actions), tool_errors=out.tool_errors)
     return out
 
 

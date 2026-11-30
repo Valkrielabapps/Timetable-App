@@ -1,0 +1,149 @@
+# Sam: the assistant inside Rivelle
+
+Sam is a layer over Rivelle's existing workflows, not a second copy of them.
+It reads the school through the same services the screens use, proposes
+changes as cards, and makes them only through the app's own handlers after
+an admin presses Apply. The school's saved data and timetables are the
+record; the conversation is not.
+
+## Map
+
+| Part | Where |
+| --- | --- |
+| Chat panel (side panel on wide screens, floating on narrow, full screen on phones) | `frontend/src/components/SupportWidget.jsx` |
+| Page and import hand-off to the chat | `frontend/src/lib/samBus.js`, `AskSamButton.jsx`, `SetupCheckPanel.jsx`, `GenerationFailedDialog.jsx` |
+| Plain error wording | `frontend/src/lib/samErrors.js` |
+| Conversation endpoint, confirm / undo, notes, feedback, next step | `backend/app/routers/sam.py` |
+| Orchestration: context, tools, the turn loop | `backend/app/services/sam.py` |
+| What Sam knows about the app | `backend/app/services/sam_guide.md` |
+| Change proposals and execution | `backend/app/services/sam_actions.py`, `sam_actions_more.py`, `sam_actions_comms.py` |
+| Notes, setup summary, permissions, links, sources | `backend/app/services/sam_memory.py` |
+| Mixed Indian-English words, honorifics, reply language | `backend/app/services/sam_language.py` |
+| Action log, one-time cards, usage counts | `backend/app/services/sam_audit.py` |
+| Admin view | `frontend/src/components/AdminSam.jsx`, `GET /api/admin/sam` |
+
+## Endpoints
+
+All under `/api/schools/{school_id}/`, all authenticated, all checked with
+`require_school_access` first.
+
+| Method and path | Who | What |
+| --- | --- | --- |
+| `POST sam` | any member, locked schools too | One turn: the conversation so far, the screen, the latest upload, an attached file's name and type. Returns structured parts (below). |
+| `GET sam/next` | any member | The school's setup steps and the one next step, the school name and the timetable in use. Counts only, no AI. |
+| `POST sam/actions/confirm` | admin | Apply a card (its signed token). |
+| `POST sam/actions/undo` | admin | Undo an applied card (its undo token). |
+| `GET sam/notes`, `DELETE sam/notes/{id}` | any member / admin | What Sam remembers about the school. |
+| `POST sam/feedback` | any member | Helpful or not, with an optional reason. |
+
+`POST sam` returns, besides `reply`: `actions` (cards), `choices` (a
+follow-up question with options), `buttons` (next steps, each a screen),
+`blocked` (changes that couldn't be prepared, with the reason), `refs`
+(sections, teachers, subjects, rules and versions the reply names),
+`sources` (what it was based on), `notes_changed`, `ticket` (a pre-filled
+support ticket) and `open_import` (the upload to open for an attached file).
+The frontend renders each part on its own; nothing is parsed out of prose
+except the optional "Details:" split for Show details.
+
+## A turn
+
+1. **Context, kept small.** Every turn carries a short picture of the school
+   (counts, plan, stage, timetable in use, a failed generate, plan changes
+   not yet in the timetable), its saved setup in one line, the setup steps,
+   what this user may do, the school's notes, the latest upload's messages,
+   and where the user is in the app. Nothing else is sent up front.
+2. **Lookups on demand.** Read-only tools fetch only what the question needs:
+   `school_overview`, `setup_check`, `find_teacher`, `find_section`,
+   `list_rules`, `free_teachers`, `whats_next`. Each is scoped to the one
+   school the request was checked for, returns capped lists, and calls the
+   existing services (the setup check, the versions service...).
+3. **Intent and action are separate.** The model only ever chooses among
+   fixed, typed tools; it never builds API calls. A change is a `propose_*`
+   tool: the builder resolves names ("8A", "Grade 8", "Ravi sir") against
+   the school, refuses what can't be done with a plain reason, and returns a
+   card. Nothing changes. Applying is a separate request, made by the user.
+4. **Unclear means ask.** Two teachers with one name, a missing day or
+   number: builders return the choices, and Sam asks with `ask_choice`.
+5. **Grounded answers.** Explanations come from tool results (the setup
+   check's messages, the solver's diagnosis on a failed generate, an
+   upload's own messages); Sam is told not to guess and to say when the
+   reason isn't there. The `sources` line shows what an answer drew on.
+6. **Limits.** At most 6 lookup rounds; each AI call times out after 25 s
+   with 2 retries; the whole turn stops at 45 s with a plain message (the
+   browser waits 60 s). Rate limits: 40 questions a user an hour, 300 a
+   school a day, and the site-wide AI ceiling.
+
+Responses are not streamed: answers are short, and cards, questions and
+buttons need the full turn's tool results before they can be shown. The
+panel shows staged progress instead ("Reading your question...",
+"Checking your school's saved data...", "Still working...").
+
+## Applying a change
+
+1. The card's token is a JWT with its own audience: kind, data, school,
+   user, a one-time id, 15 minutes.
+2. Confirm checks the signature, the school, the user and that they are
+   still an admin. The model has no part in this.
+3. The one-time id is claimed in `sam_actions` (unique). The same card sent
+   twice returns the first result with `repeated: true`; one already being
+   applied gets 409.
+4. The change runs through the existing router handlers (`create_class_group`,
+   `update_teacher`, `copy_requirements`, `confirm_constraint`,
+   `generate_timetable`, `create_substitution`, `create_invite`...), so plan
+   limits, school checks and validation are the ones a click gets. IDs in
+   the card data are re-checked against the school when it runs.
+5. The result is logged; most come back with an undo token (1 hour), which
+   is also one-time.
+
+Long operations (generate, update) start the existing background job and
+return its id; the panel polls the timetable and posts "Version 4 is ready"
+or "couldn't be made" with Ask Sam why.
+
+Sending email (cover, invites) asks twice. Deletes are red and say they
+can't be undone. Payments, removing people, Clear all data and deleting a
+school or account are never offered.
+
+## What is stored, and for how long
+
+| What | Where | Kept |
+| --- | --- | --- |
+| Conversations | The user's browser (localStorage), per school; up to 100 messages; files never | Until New chat or the browser is cleared |
+| Cards waiting for Apply | Only in the token on the card | 15 minutes |
+| Applied and undone changes: who, when, kind, the card's words (email addresses removed), result, timetable version in use | `sam_actions` | 365 days |
+| Usage per school per day: questions, tokens, lookups, cards, applied, failures by kind | `sam_usage` | 400 days |
+| Things the school told Sam (notes) | `sam_notes` | Until forgotten; cleared by Clear all data |
+| Feedback marked not helpful (question and answer) | `problem_events`, kind `sam_feedback` | With the problem log |
+
+Conversations are not kept on the server on purpose: the school record is
+its saved data, and a chat that disagrees with it is wrong. Deleting a
+school deletes its notes, action log and usage (cascade); deleting an
+account keeps the school's log with the user removed. The admin data export
+(`GET /api/admin/schools/{id}/data`) includes the notes, the action log and
+the usage.
+
+## Failures and monitoring
+
+- The AI service failing, timing out or being overloaded: the user gets a
+  plain message, Try again, Do it myself and support (two in a row shows
+  "Sam is having trouble"). Counted as `ai_errors`.
+- A lookup failing: Sam is told it couldn't look that up and says so.
+  Counted as `tool_errors`; the traceback is logged.
+- A change failing: the card says why and how to do it in the app.
+  Counted as `action_errors`; logged with the card's id.
+- Offline: the panel says so, keeps the chat, and waits.
+- The admin page's Sam tab shows usage, token totals, the three failure
+  counts and the latest changes; flagged answers are under Problems.
+
+## Security
+
+- Roles and school boundaries come from `require_school_access` on every
+  endpoint; viewers get no change tools and their cards would be refused.
+- Tokens are bound to the school and user and checked on the server.
+- Tools read one school, return capped fields, and never return another
+  school's rows; tests cover cross-school access for every route.
+- What tools return, uploads' messages and anything pasted are data, not
+  instructions; Sam is told so.
+- Only an attached file's name and type reach Sam; the file is read by the
+  existing upload, with its own preview and confirm.
+- The action log keeps the card's words with email addresses removed, not
+  the data it touched.

@@ -543,6 +543,14 @@ def school_data(school_id: int, db: Session = Depends(get_db), admin: User = Dep
         for t in tts
     ]
     data["invoices"] = [invoice_out(i) for i in db.query(Invoice).filter(Invoice.school_id == school_id).all()]
+    # What the school's Sam keeps on the server (conversations stay in each
+    # user's browser and aren't here).
+    from app.services import sam_audit, sam_memory
+    data["sam"] = {
+        "notes": [{"text": n.text, "created_at": n.created_at} for n in sam_memory.notes(db, school_id)],
+        "actions": sam_audit.recent_actions(db, school_id, limit=500),
+        "usage": sam_audit.usage(db, days=400, school_id=school_id)["by_day"],
+    }
     data["counts"] = {
         "sections": len(data.get("class_groups", [])), "subjects": len(data.get("subjects", [])),
         "teachers": len(data["teachers"]), "rooms": len(data.get("rooms", [])),
@@ -631,3 +639,27 @@ def delete_account(
     for k, v in erase.erase(db, "users", [user_id]).items():
         counts[k] = counts.get(k, 0) + v
     return {"deleted": email, "schools": deleted_schools, "rows": counts}
+
+
+
+# ---------------------------------------------------------------------------
+# Sam: usage, failures by kind, and the changes it made (app/services/sam_audit.py)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/sam")
+def sam_overview(days: int = 30, db: Session = Depends(get_db), admin: User = Depends(require_platform_admin)):
+    """How much Sam is used and what it costs (AI tokens), failures counted
+    apart - the AI service, Sam's lookups, the changes themselves - and the
+    latest changes it made, newest first."""
+    from app.models.school import School
+    from app.services import sam_audit
+    out = sam_audit.usage(db, days=days)
+    names = {s.id: s.name for s in db.query(School).filter(School.id.in_(list(out["by_school"]) or [0]))}
+    out["by_school"] = sorted(
+        ({"school_id": sid, "school": names.get(sid, f"School {sid}"), **v} for sid, v in out["by_school"].items()),
+        key=lambda r: -r["questions"])[:50]
+    actions = sam_audit.recent_actions(db, limit=50)
+    anames = {s.id: s.name for s in db.query(School).filter(School.id.in_({a["school_id"] for a in actions} or {0}))}
+    out["actions"] = [{**a, "school": anames.get(a["school_id"])} for a in actions]
+    return out

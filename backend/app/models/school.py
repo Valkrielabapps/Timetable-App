@@ -585,6 +585,53 @@ class SamNote(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class SamAction(Base):
+    """One change Sam made (or undid) for a school, after an admin pressed
+    Apply or Undo on its card: the audit trail, and what makes each card
+    usable once - `token_id` is the card's one-time id, so a double click
+    or a retried request applies nothing twice (app/services/sam_audit.py).
+
+    What changed is kept in the card's own plain words, with email
+    addresses removed; the school data itself stays the record.
+    """
+    __tablename__ = "sam_actions"
+
+    id = Column(Integer, primary_key=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    token_id = Column(String(64), nullable=False, unique=True)
+    kind = Column(String(32), nullable=False)
+    op = Column(String(8), nullable=False, default="apply")  # apply | undo
+    status = Column(String(16), nullable=False, default="running")  # running | applied | failed
+    title = Column(String(200), nullable=True)
+    summary = Column(Text, nullable=True)
+    result = Column(JSON, nullable=True)
+    # The timetable version in use when it was applied.
+    timetable_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), index=True)
+
+
+class SamUsage(Base):
+    """Sam's use per school per day: questions, AI tokens, lookups, cards,
+    and failures counted apart - the AI service, Sam's lookups, and the
+    changes themselves - so each can be watched on its own."""
+    __tablename__ = "sam_usage"
+    __table_args__ = (UniqueConstraint("school_id", "day", name="uq_sam_usage_school_day"),)
+
+    id = Column(Integer, primary_key=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), nullable=False, index=True)
+    day = Column(Date, nullable=False, index=True)
+    questions = Column(Integer, nullable=False, default=0)
+    input_tokens = Column(Integer, nullable=False, default=0)
+    output_tokens = Column(Integer, nullable=False, default=0)
+    lookups = Column(Integer, nullable=False, default=0)
+    proposals = Column(Integer, nullable=False, default=0)
+    applied = Column(Integer, nullable=False, default=0)
+    ai_errors = Column(Integer, nullable=False, default=0)
+    tool_errors = Column(Integer, nullable=False, default=0)
+    action_errors = Column(Integer, nullable=False, default=0)
+
+
 class Timetable(Base):
     """A generated schedule (one solver run's output).
 

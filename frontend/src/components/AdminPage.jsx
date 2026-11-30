@@ -4,6 +4,7 @@ import AuthPage from './AuthPage'
 import AdminTab from './AdminTab'
 import AdminRuleEvents from './AdminRuleEvents'
 import AdminProblems from './AdminProblems'
+import AdminSam from './AdminSam'
 import AdminOutreach from './AdminOutreach'
 import { DeleteBox } from './AdminData'
 
@@ -96,6 +97,7 @@ export default function AdminPage() {
               ['outreach', 'Outreach'],
               ['problems', 'Problems'],
               ['rules', 'Rule reading'],
+              ['sam', 'Sam'],
             ].map(([id, label]) => (
               <button
                 key={id}
@@ -117,7 +119,7 @@ export default function AdminPage() {
       </header>
 
       <main className="mx-auto max-w-7xl px-6 py-8">
-        {view === 'dashboard' ? <Dashboard /> : view === 'rules' ? <AdminRuleEvents /> : view === 'problems' ? <AdminProblems /> : view === 'outreach' ? <AdminOutreach notice={outreachNotice} /> : <Accounts />}
+        {view === 'dashboard' ? <Dashboard /> : view === 'rules' ? <AdminRuleEvents /> : view === 'problems' ? <AdminProblems /> : view === 'sam' ? <AdminSam /> : view === 'outreach' ? <AdminOutreach notice={outreachNotice} /> : <Accounts />}
       </main>
     </div>
   )

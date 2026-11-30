@@ -102,6 +102,8 @@ def ask_sam(
             earlier=earlier, language=payload.language,
         )
     except sam_service.SamUnavailable:
+        from app.services import sam_audit
+        sam_audit.count(school_id, questions=1, ai_errors=1)
         raise HTTPException(
             status_code=503, detail="Sam couldn't answer just now. Try again in a minute, or raise a ticket.",
         )
@@ -109,6 +111,8 @@ def ask_sam(
         # Anything unexpected: the traceback goes to the logs, the user gets
         # a sentence and the ticket button rather than a bare "500".
         log.exception("Sam failed for school %s", school_id)
+        from app.services import sam_audit
+        sam_audit.count(school_id, questions=1, ai_errors=1)
         raise HTTPException(
             status_code=503, detail="Sam ran into a problem answering that. Please raise a ticket and we'll look into it.",
         )
@@ -155,14 +159,45 @@ def confirm_sam_action(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Carry out a change Sam proposed and the admin confirmed."""
+    """Carry out a change Sam proposed and the admin confirmed.
+
+    The card's token is checked (signature, school, user, still an admin),
+    then its one-time id is claimed (sam_audit.claim): the same card applied
+    twice - a double click, a retry, a second tab - returns the first result
+    and changes nothing more. The change itself goes through the app's own
+    handlers (sam_actions.execute), which validate it again."""
     require_school_access(db, current_user, school_id, min_role="admin")
-    kind, data = sam_actions.read_token(payload.token, school_id, current_user.id)
+    kind, data, claims = sam_actions.read_token(payload.token, school_id, current_user.id, with_claims=True)
     if kind == "undo":
         raise HTTPException(status_code=400, detail="That's an undo, not a change.")
     check_quota(f"sam-action:{current_user.id}", limit=120, window_seconds=3600)
-    result = sam_actions.execute(db, db.get(School, school_id), current_user, kind, data)
-    log.info("Sam action %s done for school %s by user %s", kind, school_id, current_user.id)
+    return _run_once(db, school_id, current_user, claims, "apply",
+                     lambda school: sam_actions.execute(db, school, current_user, kind, data))
+
+
+def _run_once(db, school_id, user, claims, op, fn):
+    from app.services import sam_audit
+    school = db.get(School, school_id)
+    cur = sam_service._current(db, school)
+    row, previous = sam_audit.claim(db, school_id, user.id, claims, op, cur.id if cur else None)
+    if previous is not None:
+        return previous
+    try:
+        result = fn(school)
+    except HTTPException as e:
+        db.rollback()
+        sam_audit.finish(db, row, False, e.detail if isinstance(e.detail, str) else "failed")
+        sam_audit.count(school_id, action_errors=1)
+        raise
+    except Exception:
+        db.rollback()
+        log.exception("Sam %s %s failed for school %s", op, claims.get("kind"), school_id)
+        sam_audit.finish(db, row, False, "Something went wrong on our side.")
+        sam_audit.count(school_id, action_errors=1)
+        raise HTTPException(status_code=503, detail="That couldn't be done just now. Try again, or do it in the app.")
+    sam_audit.finish(db, row, True, result)
+    sam_audit.count(school_id, applied=1)
+    log.info("Sam %s %s done for school %s by user %s", op, claims.get("kind"), school_id, user.id)
     return result
 
 
@@ -175,12 +210,12 @@ def undo_sam_action(
 ):
     """Put back a change Sam made, while the undo is still fresh."""
     require_school_access(db, current_user, school_id, min_role="admin")
-    kind, data = sam_actions.read_token(payload.token, school_id, current_user.id)
+    kind, data, claims = sam_actions.read_token(payload.token, school_id, current_user.id, with_claims=True)
     if kind != "undo":
         raise HTTPException(status_code=400, detail="That isn't an undo.")
-    result = sam_actions.undo(db, db.get(School, school_id), current_user, data)
-    log.info("Sam undo %s for school %s by user %s", data.get("op"), school_id, current_user.id)
-    return result
+    claims = {**claims, "kind": f"undo:{data.get('op', '')}"[:32], "t": claims.get("t") or "Undo"}
+    return _run_once(db, school_id, current_user, claims, "undo",
+                     lambda school: sam_actions.undo(db, school, current_user, data))
 
 
 def _earlier(older: list[dict]) -> str | None:

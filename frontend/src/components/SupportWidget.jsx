@@ -91,6 +91,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   // On a wide screen Sam opens as a side panel next to the page, so the
   // page stays usable; on narrower screens it floats over it.
   const wide = useMediaQuery('(min-width: 1024px)')
+  const online = useOnline()
   const [nextStep, setNextStep] = useState(null)
   const [attachment, setAttachment] = useState(null) // a File for the next message
   const [importing, setImporting] = useState(null) // { kind, file } in the upload window
@@ -209,6 +210,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
     const file = attachment
     const question = text.trim() || (file ? 'I’ve attached a file.' : '')
     if (!question || thinking || !canAsk) return
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return
     const userMsg = file ? { role: 'user', content: `${question}\n[Attached: ${file.name}]`, file } : { role: 'user', content: question }
     const history = [...messages, userMsg]
     setMessages(history)
@@ -734,6 +736,11 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                     <div ref={endRef} />
                   </div>
 
+                  {!online && (
+                    <div className="border-t border-slate-300 bg-slate-100 px-3 py-2 text-xs text-slate-800" role="status" data-testid="sam-offline">
+                      <span className="font-semibold">You’re offline.</span> Sam will be back when your internet is. Your chat is kept.
+                    </div>
+                  )}
                   {(() => {
                     const waiting = messages.flatMap((m) => m.actions || []).filter((a) => a.state === 'pending' || a.state === 'checking')
                     if (!waiting.length) return null
@@ -816,7 +823,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                     />
                     <button
                       type="submit"
-                      disabled={thinking || (!draft.trim() && !attachment)}
+                      disabled={thinking || !online || (!draft.trim() && !attachment)}
                       className="h-[38px] rounded-md bg-neutral-900 px-3 text-sm font-medium text-white hover:bg-neutral-700 disabled:opacity-40"
                     >
                       Send
@@ -911,6 +918,21 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
       </AnimatePresence>
     </>
   )
+}
+
+function useOnline() {
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false)
+  useEffect(() => {
+    const up = () => setOnline(true)
+    const down = () => setOnline(false)
+    window.addEventListener('online', up)
+    window.addEventListener('offline', down)
+    return () => {
+      window.removeEventListener('online', up)
+      window.removeEventListener('offline', down)
+    }
+  }, [])
+  return online
 }
 
 function useMediaQuery(query) {

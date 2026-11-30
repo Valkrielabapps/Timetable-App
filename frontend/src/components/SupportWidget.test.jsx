@@ -571,4 +571,16 @@ describe('SupportWidget', () => {
     act(() => reportImport({ what: 'Teachers list', file: 'staff.xlsx', stage: 'preview', ok: true, notes: ['Two Priyas'] }))
     expect(await screen.findByText('Read staff.xlsx. Check what was found in the upload window, 1 thing to look at.')).toBeInTheDocument()
   })
+
+  it('says when the internet is off and waits for it to come back', async () => {
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'hello' } })
+    act(() => window.dispatchEvent(new Event('offline')))
+    expect(screen.getByTestId('sam-offline')).toHaveTextContent('You’re offline')
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+    act(() => window.dispatchEvent(new Event('online')))
+    expect(screen.queryByTestId('sam-offline')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  })
 })

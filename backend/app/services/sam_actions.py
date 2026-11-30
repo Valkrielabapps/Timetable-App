@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -55,16 +56,20 @@ class ActionError(Exception):
 
 # --- tokens -----------------------------------------------------------------
 
-def _sign(kind: str, school_id: int, user_id: int, data: dict, minutes: int) -> str:
+def _sign(kind: str, school_id: int, user_id: int, data: dict, minutes: int,
+          title: str | None = None, summary: list[str] | None = None) -> str:
+    """`jti` makes every proposal and undo usable once (see sam_audit.claim);
+    `t` / `c` are what the card said, kept for the action log."""
     now = datetime.now(timezone.utc)
     return jwt.encode(
         {"aud": AUDIENCE, "kind": kind, "sid": school_id, "uid": user_id, "data": data,
+         "jti": uuid.uuid4().hex, "t": (title or "")[:200], "c": [str(x)[:200] for x in (summary or [])[:10]],
          "iat": now, "exp": now + timedelta(minutes=minutes)},
         settings.jwt_secret, algorithm=settings.jwt_algorithm,
     )
 
 
-def read_token(token: str, school_id: int, user_id: int) -> tuple[str, dict]:
+def read_token(token: str, school_id: int, user_id: int, with_claims: bool = False):
     try:
         claims = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm], audience=AUDIENCE)
     except jwt.ExpiredSignatureError:
@@ -73,6 +78,8 @@ def read_token(token: str, school_id: int, user_id: int) -> tuple[str, dict]:
         raise HTTPException(status_code=400, detail="That confirmation isn't valid. Ask Sam again.") from None
     if claims.get("sid") != school_id or claims.get("uid") != user_id:
         raise HTTPException(status_code=403, detail="That confirmation was made for someone else.")
+    if with_claims:
+        return claims["kind"], claims.get("data") or {}, claims
     return claims["kind"], claims.get("data") or {}
 
 
@@ -81,7 +88,7 @@ def _proposal(kind: str, school: School, user: User, data: dict, title: str, cha
     """`danger`: deletes and the like - the card's button says so in red, and
     says it can't be undone."""
     return {
-        "token": _sign(kind, school.id, user.id, data, PROPOSAL_MINUTES),
+        "token": _sign(kind, school.id, user.id, data, PROPOSAL_MINUTES, title, changes),
         "kind": kind, "title": title, "changes": changes[:60],
         "more": max(0, len(changes) - 60), "warnings": (warnings or [])[:20], "undoable": undoable,
         "danger": danger,

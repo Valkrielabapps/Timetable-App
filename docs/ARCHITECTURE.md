@@ -1583,3 +1583,7 @@ Worth noting for the next one of these: the whole round trip - a user typed
 a rule, it landed unenforced, the phrasing was recoverable from
 `source_text`, and `parsed_by` proved Claude rather than the regex fallback
 had seen it - is the Phase 2 loop working as designed.
+
+## Sam, the in-app assistant
+
+See [SAM.md](SAM.md): how the assistant connects to the existing workflows, its endpoints, the turn loop, applying changes (one-time cards, server-side checks), what is stored and for how long, failures and security.
