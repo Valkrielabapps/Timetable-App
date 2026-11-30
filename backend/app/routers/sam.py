@@ -114,7 +114,8 @@ def ask_sam(
         )
     return {"reply": answer.reply, "ticket": answer.ticket, "actions": answer.actions,
             "open_import": answer.open_import, "choices": answer.choices,
-            "notes_changed": answer.notes_changed, "refs": answer.refs, "sources": answer.sources}
+            "notes_changed": answer.notes_changed, "refs": answer.refs, "sources": answer.sources,
+            "buttons": answer.buttons, "blocked": answer.blocked}
 
 
 def _trimmed(imp: RecentImport | None) -> dict | None:
@@ -134,7 +135,13 @@ def sam_next_step(
     """The one next step for this school, for the card at the top of Sam's
     panel. Counts only - no AI, so it costs nothing to show."""
     require_school_access(db, current_user, school_id, min_role="viewer", allow_locked=True)
-    return sam_service.next_steps(db, db.get(School, school_id))
+    school = db.get(School, school_id)
+    out = sam_service.next_steps(db, school)
+    # What the chat is about, for its header: the school and its timetable.
+    cur = sam_service._current(db, school)
+    out["school"] = school.name
+    out["timetable"] = {"label": sam_service._version_name(cur), "status": cur.status} if cur else None
+    return out
 
 
 class ActionIn(BaseModel):

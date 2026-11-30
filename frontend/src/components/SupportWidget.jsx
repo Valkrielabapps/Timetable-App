@@ -77,6 +77,9 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   // { role, content, ticket?, error?, actions?, choices? } - kept per school
   // in this browser, so the thread survives a reload (see loadChat).
   const [messages, setMessages] = useState(() => loadChat(schoolId))
+  // The chat came back from an earlier visit: say so once, above it.
+  const [resumed, setResumed] = useState(() => messages.length > 0)
+  const [stage, setStage] = useState(0) // what the thinking line says
   const [draft, setDraft] = useState('')
   const [thinking, setThinking] = useState(false)
   const [slow, setSlow] = useState(false) // still waiting after a few seconds
@@ -124,7 +127,9 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   useEffect(() => {
     if (chatSchool.current === schoolId) return
     chatSchool.current = schoolId
-    setMessages(loadChat(schoolId))
+    const loaded = loadChat(schoolId)
+    setMessages(loaded)
+    setResumed(loaded.length > 0)
   }, [schoolId])
   useEffect(() => {
     if (chatSchool.current === schoolId) saveChat(schoolId, messages)
@@ -166,7 +171,25 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
     }
   }, [menuOpen, canAsk, schoolId])
 
-  useEffect(() => onImport(setLastImport), [])
+  const importingRef = useRef(null)
+  importingRef.current = importing
+  useEffect(
+    () =>
+      onImport((r) => {
+        setLastImport(r)
+        if (!importingRef.current) return
+        // Uploads opened from the chat report back into it.
+        const text = !r.ok
+          ? `Couldn’t read ${r.file || 'the file'}: ${r.error}`
+          : r.stage === 'preview'
+            ? `Read ${r.file || 'the file'}. Check what was found in the upload window${r.notes?.length ? `, ${r.notes.length} thing${r.notes.length === 1 ? '' : 's'} to look at` : ''}.`
+            : r.stage === 'saved'
+              ? `Saved from ${r.file || 'the file'}${r.notes?.length ? `, ${r.notes.length} row${r.notes.length === 1 ? '' : 's'} skipped` : ''}.`
+              : null
+        if (text) addSystem(text, r.ok ? 'info' : 'error')
+      }),
+    [],
+  )
 
   // "Ask Sam about this" from anywhere in the app.
   useEffect(
@@ -194,13 +217,15 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
     setThinking(true)
     setSlow(false)
     const slowTimer = setTimeout(() => setSlow(true), SLOW_MS)
+    setStage(0)
+    const stageTimer = setTimeout(() => setStage(1), 1500)
     try {
       const imp = recentImport()
       const res = await withTimeout(api.askSam(schoolId, {
         // The whole thread (the server keeps the latest word for word and a
         // short record of the rest).
         messages: history
-          .filter((m) => !m.error)
+          .filter((m) => !m.error && m.role !== 'system')
           .slice(-80)
           .map((m) => ({ role: m.role, content: withCardNotes(m).slice(0, 2000) })),
         language: 'en',
@@ -231,6 +256,8 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
           sources: res.sources || null,
           notesChanged: res.notes_changed || [],
           importOffer: res.open_import && file ? { kind: res.open_import, file } : null,
+          buttons: res.buttons || [],
+          blocked: res.blocked || [],
         },
       ])
     } catch (err) {
@@ -238,6 +265,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
       setMessages((prev) => [...prev, { role: 'assistant', error: true, content: friendlyError(err), retry: question }])
     } finally {
       clearTimeout(slowTimer)
+      clearTimeout(stageTimer)
       setThinking(false)
       setSlow(false)
     }
@@ -268,6 +296,34 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   }
 
   askRef.current = ask
+
+  // A status line in the chat (not from Sam, not sent to Sam).
+  function addSystem(text, tone = 'info', extra = {}) {
+    setMessages((prev) => [...prev, { role: 'system', content: text, tone, at: Date.now(), ...extra }])
+  }
+
+  // A timetable being made from the chat: follow it until it's done.
+  async function watchGeneration(watch) {
+    addSystem(`Making ${watch.label}… this usually takes under a minute.`, 'progress', { watch: watch.timetable_id })
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r) => setTimeout(r, i === 0 ? 1500 : 3000))
+      let tt
+      try {
+        tt = await api.getTimetable(watch.timetable_id)
+      } catch {
+        continue
+      }
+      if (tt?.status && tt.status !== 'generating') {
+        const ok = tt.status !== 'failed'
+        setMessages((prev) => prev.map((m) => (m.watch === watch.timetable_id ? { ...m, tone: 'done', content: `Started making ${watch.label}.` } : m)))
+        addSystem(ok ? `${watch.label} is ready.` : `${watch.label} couldn’t be made.`, ok ? 'success' : 'error',
+          { generation: { ok, label: watch.label } })
+        onDataChanged?.()
+        return
+      }
+    }
+    addSystem(`${watch.label} is taking longer than usual. Open Timetable to see how it’s going.`, 'info')
+  }
 
   async function openNotes() {
     setNotesOpen(true)
@@ -305,6 +361,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
     try {
       const res = await api.samConfirm(schoolId, card.token)
       setCard(mi, ai, { state: 'done', result: res })
+      if (res?.watch?.timetable_id) watchGeneration(res.watch)
       onDataChanged?.()
     } catch (err) {
       setCard(mi, ai, { state: 'pending', error: (err.message || "That couldn't be done.").replace(/^\d{3}\s+/, '') })
@@ -379,7 +436,11 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold">{canAsk ? 'Sam' : 'Need help?'}</p>
                   <p className="text-xs text-slate-500">
-                    {canAsk ? 'Ask anything about using Rivelle' : 'We usually reply within one working day.'}
+                    {canAsk
+                      ? nextStep?.school
+                        ? `${nextStep.school}${nextStep.timetable ? ` · ${nextStep.timetable.label} in use` : ' · no timetable yet'}`
+                        : 'Ask anything about using Rivelle'
+                      : 'We usually reply within one working day.'}
                   </p>
                 </div>
                 <button
@@ -511,7 +572,19 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                         </div>
                       </div>
                     )}
-                    {messages.map((m, i) => (
+                    {resumed && messages.length > 0 && (
+                      <p className="text-center text-xs text-slate-500" data-testid="sam-resumed">
+                        Picking up where you left off
+                      </p>
+                    )}
+                    {messages.map((m, i) => m.role === 'system' ? (
+                      <SystemLine
+                        key={i}
+                        m={m}
+                        onOpen={onNavigate ? () => { onNavigate('timetable'); closeIfFloating() } : null}
+                        onWhy={() => ask('Why couldn’t my timetable be made, and what is the smallest change that would fix it?')}
+                      />
+                    ) : (
                       <div key={i} className={m.role === 'user' ? 'flex justify-end' : ''}>
                         <div
                           className={
@@ -524,8 +597,34 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                         >
                           <span className="sr-only">{m.role === 'user' ? 'You said: ' : m.error ? 'Problem: ' : 'Sam: '}</span>
                           {m.error && <span aria-hidden="true" className="mr-1 font-semibold">!</span>}
-                          {m.role === 'assistant' && !m.error ? m.content.replace(/\*\*(.+?)\*\*/g, '$1') : m.content}
+                          {m.role === 'assistant' && !m.error ? <Answer text={m.content} /> : m.content}
                         </div>
+                        {m.blocked?.map((b, k) => (
+                          <div key={k} className="mt-2 rounded-lg border border-slate-300 bg-slate-50 p-2.5 text-xs" data-testid="sam-blocked">
+                            <p className="font-medium text-slate-900">
+                              <span aria-hidden="true">⊘ </span>
+                              {b.title}
+                            </p>
+                            <p className="mt-0.5 text-slate-700">{b.reason}</p>
+                          </div>
+                        ))}
+                        {m.buttons?.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-2" data-testid="sam-buttons">
+                            {m.buttons.map((b) => (
+                              <button
+                                key={b.label}
+                                type="button"
+                                onClick={() => {
+                                  onNavigate?.(b.tab, b.subView || undefined)
+                                  closeIfFloating()
+                                }}
+                                className="rounded-md border border-neutral-900 bg-white px-3 py-1.5 text-xs font-medium text-neutral-900 hover:bg-neutral-50"
+                              >
+                                {b.label} →
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         {m.error && (
                           <ManualRoute
                             onRetry={m.retry && i === messages.length - 1 ? () => retry(i, m.retry) : null}
@@ -585,7 +684,8 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                           />
                         ))}
                         {m.choices && i === messages.length - 1 && !thinking && (
-                          <div className="mt-2 flex flex-wrap gap-2" data-testid="sam-choices">
+                          <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="sam-choices">
+                            <span className="w-full text-xs font-medium text-slate-600">Sam needs one detail:</span>
                             {m.choices.options.map((o) => (
                               <button
                                 key={o}
@@ -628,12 +728,31 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                     ))}
                     {thinking && (
                       <p className="text-sm text-slate-500" role="status">
-                        {slow ? 'Still working… this can take a little longer on a slow connection.' : 'Sam is thinking…'}
+                        {slow ? 'Still working… this can take a little longer on a slow connection.' : stage ? 'Checking your school’s saved data…' : 'Reading your question…'}
                       </p>
                     )}
                     <div ref={endRef} />
                   </div>
 
+                  {(() => {
+                    const waiting = messages.flatMap((m) => m.actions || []).filter((a) => a.state === 'pending' || a.state === 'checking')
+                    if (!waiting.length) return null
+                    return (
+                      <div className="flex items-center gap-2 border-t border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="sam-waiting" role="status">
+                        <span className="flex-1">
+                          <span className="font-semibold">Waiting for you: </span>
+                          {waiting.length === 1 ? waiting[0].title : `${waiting.length} changes to review`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => logRef.current?.querySelector('[data-pending="true"]')?.scrollIntoView?.({ block: 'center' })}
+                          className="rounded-md border border-amber-300 bg-white px-2 py-0.5 font-medium hover:bg-amber-100"
+                        >
+                          Review
+                        </button>
+                      </div>
+                    )
+                  })()}
                   {attachment && (
                     <div className="flex items-center gap-2 border-t border-slate-100 px-3 pt-2 text-xs text-slate-600">
                       <span className="truncate">Attached: {attachment.name}</span>
@@ -870,7 +989,7 @@ const FEEDBACK_REASONS = [
 ]
 
 // Was this answer helpful? Small, optional, never blocks anything.
-function Feedback({ fb, onChange, onSimpler }) {
+function Feedback({ fb, onChange, onSimpler, copyText }) {
   const [comment, setComment] = useState('')
   if (fb?.sent) {
     return <p className="mt-1 text-xs text-slate-500" role="status">Thanks, this helps us make Sam better.</p>
@@ -915,6 +1034,7 @@ function Feedback({ fb, onChange, onSimpler }) {
   }
   return (
     <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+      <CopyButton text={copyText} />
       <span>Was this helpful?</span>
       <button type="button" onClick={() => onChange({ helpful: true, sent: true })} className="rounded-md border border-slate-200 px-2 py-0.5 hover:bg-slate-100">
         Yes
@@ -931,6 +1051,78 @@ function Feedback({ fb, onChange, onSimpler }) {
   )
 }
 
+// One of Sam's answers: the short part first; anything after a "Details:"
+// line is behind Show details.
+function Answer({ text }) {
+  const [open, setOpen] = useState(false)
+  const clean = (text || '').replace(/\*\*(.+?)\*\*/g, '$1')
+  const at = clean.search(/\n\s*Details:\s*\n?/i)
+  if (at < 0) return clean
+  const short = clean.slice(0, at).trim()
+  const more = clean.slice(at).replace(/^\s*Details:\s*/i, '').trim()
+  return (
+    <>
+      {short}
+      {open && <span className="mt-2 block border-l-2 border-slate-200 pl-2 text-slate-700">{more}</span>}
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="mt-1 block text-xs font-medium text-slate-600 underline hover:text-slate-900"
+      >
+        {open ? 'Hide details' : 'Show details'}
+      </button>
+    </>
+  )
+}
+
+// A status line from the app, not from Sam: uploads, timetables being made.
+function SystemLine({ m, onOpen, onWhy }) {
+  const tone = {
+    progress: 'border-slate-300 bg-white text-slate-700',
+    success: 'border-emerald-300 bg-emerald-50 text-emerald-900',
+    error: 'border-red-300 bg-red-50 text-red-900',
+  }[m.tone] || 'border-slate-200 bg-slate-50 text-slate-600'
+  const mark = { progress: '…', success: '✓', error: '!' }[m.tone] || '•'
+  return (
+    <div className="flex justify-center" data-testid="sam-system" role="status">
+      <div className={`max-w-[95%] rounded-full border px-3 py-1 text-xs ${tone}`}>
+        <span className="sr-only">Update: </span>
+        <span aria-hidden="true" className="mr-1 font-semibold">{mark}</span>
+        {m.tone === 'progress' && <span className="sam-spin mr-1 inline-block" aria-hidden="true" />}
+        {m.content}
+        {m.generation?.ok && onOpen && (
+          <button type="button" onClick={onOpen} className="ml-2 font-medium underline">Open it</button>
+        )}
+        {m.generation && !m.generation.ok && (
+          <button type="button" onClick={onWhy} className="ml-2 font-medium underline">Ask Sam why</button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function CopyButton({ text }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText((text || '').replace(/\*\*(.+?)\*\*/g, '$1'))
+          setCopied(true)
+          setTimeout(() => setCopied(false), 1500)
+        } catch {
+          // Clipboard blocked: the text is on screen to select by hand.
+        }
+      }}
+      className="rounded-md border border-slate-200 px-2 py-0.5 hover:bg-slate-100"
+    >
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  )
+}
+
 // Under one of Sam's replies: notes it saved or forgot, links to what it
 // named, and where the answer came from.
 const REF_WORD = { section: 'Open', teacher: 'Open', subject: 'Open', rule: 'Open rule', version: 'Open' }
@@ -939,10 +1131,12 @@ function MessageExtras({ m, canEdit, onForget, onOpenRef, onFeedback, onSimpler 
   const s = m.sources
   let from = null
   if (s) {
-    const bits = [...(s.saved || [])]
+    const bits = []
+    if (s.saved?.length) bits.push(`your saved data (${s.saved.join(', ')})`)
+    if (s.checked?.length) bits.push(`Rivelle's checks (${s.checked.join(', ')})`)
     if (s.notes) bits.push('Sam’s notes')
-    if (bits.length) from = `From your saved data: ${bits.join(' · ')}`
-    else from = s.conversation ? 'From our conversation and the help guide' : 'From the help guide'
+    if (s.conversation) bits.push('what you told me')
+    from = bits.length ? `Based on ${bits.join(' · ')}` : 'Based on the help guide'
   }
   return (
     <>
@@ -974,7 +1168,7 @@ function MessageExtras({ m, canEdit, onForget, onOpenRef, onFeedback, onSimpler 
         </div>
       )}
       {from && <p className="mt-1 text-xs text-slate-500" data-testid="sam-source">{from}</p>}
-      <Feedback fb={m.feedback} onChange={onFeedback} onSimpler={onSimpler} />
+      <Feedback fb={m.feedback} onChange={onFeedback} onSimpler={onSimpler} copyText={m.content} />
     </>
   )
 }
@@ -1060,11 +1254,20 @@ const MANUAL = {
 function ActionCard({ card, onConfirm, onCancel, onUndo, onShow, onCheck, onBack, onManual }) {
   const { state, result } = card
   const changes = card.changes || []
+  const [all, setAll] = useState(false)
+  const shown = all ? changes : changes.slice(0, 4)
+  const total = changes.length + (card.more || 0)
+  const waiting = state === 'pending' || state === 'checking'
   return (
     <div
-      className={`mt-2 rounded-lg border bg-white p-3 text-sm ${card.danger ? 'border-red-300' : 'border-slate-300'}`}
+      className={`mt-2 rounded-lg border bg-white p-3 text-sm ${card.danger ? 'border-red-300' : waiting ? 'border-neutral-900' : 'border-slate-300'}`}
       data-testid="sam-action"
+      data-pending={waiting ? 'true' : undefined}
     >
+      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+        {waiting ? 'Proposed change · needs your OK' : state === 'done' ? 'Change made' : state === 'undone' ? 'Change undone' : 'Proposed change'}
+      </p>
+      {card.context && <p className="mb-1 text-xs text-slate-600">{card.context}</p>}
       {card.understood && (
         <p className="mb-1.5 text-xs text-slate-600">
           <span className="font-medium text-slate-800">What I understood: </span>
@@ -1073,11 +1276,22 @@ function ActionCard({ card, onConfirm, onCancel, onUndo, onShow, onCheck, onBack
       )}
       <p className="font-medium text-slate-900">{card.title}</p>
       <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-slate-700">
-        {changes.slice(0, 8).map((c, k) => (
+        {shown.map((c, k) => (
           <li key={k}>{c}</li>
         ))}
-        {changes.length > 8 && <li>and {changes.length - 8 + (card.more || 0)} more</li>}
       </ul>
+      {changes.length > 4 && (
+        <button type="button" onClick={() => setAll((v) => !v)} aria-expanded={all} className="mt-1 text-xs font-medium text-slate-700 underline">
+          {all ? 'Show less' : `Review all ${total} changes`}
+        </button>
+      )}
+      {waiting && (
+        <p className="mt-1.5 text-xs text-slate-600">
+          {total} change{total === 1 ? '' : 's'} ·{' '}
+          {card.danger || card.undoable === false ? 'can’t be undone' : 'can be undone for an hour'}
+          {card.double_check ? ' · sends emails' : ''}
+        </p>
+      )}
       {card.warnings?.length > 0 && state !== 'done' && state !== 'undone' && (
         <ul className="mt-2 space-y-0.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900" aria-label="Please check">
           <li className="font-semibold">Please check:</li>
@@ -1131,7 +1345,7 @@ function ActionCard({ card, onConfirm, onCancel, onUndo, onShow, onCheck, onBack
               card.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-neutral-900 hover:bg-neutral-700'
             }`}
           >
-            {state === 'working' ? 'Working…' : card.danger ? 'Delete' : 'Confirm'}
+            {state === 'working' ? 'Working…' : card.danger ? 'Delete' : 'Apply'}
           </button>
           <button
             type="button"
@@ -1141,6 +1355,15 @@ function ActionCard({ card, onConfirm, onCancel, onUndo, onShow, onCheck, onBack
           >
             Cancel
           </button>
+          {onManual && MANUAL[card.kind] && (
+            <button
+              type="button"
+              onClick={() => onManual(MANUAL[card.kind][0], MANUAL[card.kind][1])}
+              className="ml-auto rounded-md px-2 py-1.5 text-xs font-medium text-slate-600 underline hover:text-slate-900"
+            >
+              See where
+            </button>
+          )}
         </div>
       )}
       {state === 'cancelled' && <p className="mt-2 text-xs text-slate-500">Cancelled. Nothing was changed.</p>}

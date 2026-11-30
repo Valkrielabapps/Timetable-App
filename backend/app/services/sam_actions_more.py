@@ -432,7 +432,8 @@ def _exec_update(db, school, user, data):
     out = tu.update(school.id, db, user)
     n = getattr(out, "version_number", None)
     return _done(f"Making {'Version ' + str(n) if n else 'a new version'} now. It takes up to a minute.",
-                 [], None, {"tab": "timetable"})
+                 [], None, {"tab": "timetable"}) | {"watch": {"timetable_id": out.id,
+                                                          "label": f"Version {n}" if n else "the new version"}}
 
 
 # --- versions -------------------------------------------------------------------

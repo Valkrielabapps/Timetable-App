@@ -119,3 +119,29 @@ def test_a_long_chat_keeps_its_thread(client, s, ai):
     assert "<earlier_in_this_chat>" in context
     assert "They asked: question 0 about Grade 8" in context
     assert '[Card "Add 1 subject": confirmed: Added 1 subject.]' in context
+
+
+def test_buttons_blocked_changes_and_the_timetable_in_view(client, s, ai):
+    calls, replies = ai
+    replies += [
+        _resp(_tool("show_buttons", buttons=[{"label": "Open class plans", "target": "plan"},
+                                             {"label": "Hack", "target": "admin"}]),
+              _tool("propose_move_lesson", understood="Move 8A's Monday P2 lesson.", section="8A",
+                    from_day="Monday", from_period=2, to_day="Monday", to_period=3),
+              _tool("propose_lock_lessons", understood="Lock 8A Monday P1.", section="8A",
+                    slots=[{"day": "Monday", "period": 1}])),
+        _resp(_text("Here you go.")),
+    ]
+    body = _ask(client, s, [{"role": "user", "content": "move and lock"}])
+    assert body["buttons"] == [{"label": "Open class plans", "tab": "entry", "subView": "plan", "check_setup": False}]
+    assert body["blocked"] == [{"title": "Can't move that lesson", "reason": "Grade 8 A has no lesson then."}]
+    (card,) = body["actions"]
+    assert card["context"] == "Timetable in use: Version 1"
+    rules = calls[0]["system"][0]["text"]
+    assert "'Details:'" in rules and "Never show numbers from inside the system" in rules
+
+
+def test_next_step_says_which_school_and_timetable(client, s):
+    body = client.get(f"/api/schools/{s.sid}/sam/next", headers=s.h).json()
+    assert body["school"] == "Test School"
+    assert body["timetable"] == {"label": "Version 1", "status": "draft"}

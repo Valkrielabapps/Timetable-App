@@ -122,7 +122,7 @@ def test_a_reply_links_what_it_names_and_says_what_it_checked(client, s, ai):
     body = _ask(client, s, "what does anil teach", history=[{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello"}])
     assert [(r["type"], r["label"]) for r in body["refs"]] == [
         ("teacher", "Anil"), ("subject", "Maths"), ("section", "Grade 8 A"), ("version", "Version 1")]
-    assert body["sources"] == {"saved": ["Teachers"], "notes": False, "conversation": True}
+    assert body["sources"] == {"saved": ["Teachers"], "checked": [], "notes": False, "conversation": True}
 
 
 def test_refs_ignore_names_inside_other_words(client, s):

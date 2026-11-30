@@ -870,7 +870,8 @@ def execute(db: Session, school: School, user: User, kind: str, data: dict) -> d
         tt = tt_r.generate_timetable(school_id=sid, keep_placed=False, db=db, current_user=user)
         n = getattr(tt, "version_number", None)
         return _done(f"Making {'Version ' + str(n) if n else 'a new version'} now. It takes up to a minute.",
-                     ["Open Timetable to see it when it's ready."], None, {"tab": "timetable"})
+                     [], None, {"tab": "timetable"}) | {"watch": {"timetable_id": tt.id,
+                                                              "label": f"Version {n}" if n else "the new version"}}
 
     raise HTTPException(status_code=400, detail="Sam can't do that yet.")
 

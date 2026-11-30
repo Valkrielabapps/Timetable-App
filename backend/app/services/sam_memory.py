@@ -191,7 +191,14 @@ SOURCE_LABELS = {
 }
 
 
-def sources(looked_at: list[str], used_notes: bool, has_history: bool, proposed: bool) -> dict:
+CHECKS = {"setup_check": "Setup check", "free_teachers": "Timetable"}
+
+
+def sources(looked_at: list[str], used_notes: bool, has_history: bool, proposed: bool,
+            timetable_checked: bool = False) -> dict:
+    checked = [CHECKS[n] for n in dict.fromkeys(looked_at) if n in CHECKS]
+    if timetable_checked and "Timetable check" not in checked:
+        checked.append("Timetable check")
     saved = []
     for name in looked_at:
         label = SOURCE_LABELS.get(name)
@@ -199,4 +206,4 @@ def sources(looked_at: list[str], used_notes: bool, has_history: bool, proposed:
             saved.append(label)
     if proposed and "Your saved setup" not in saved:
         saved.append("Your saved setup")
-    return {"saved": saved, "notes": used_notes, "conversation": has_history}
+    return {"saved": saved, "checked": checked, "notes": used_notes, "conversation": has_history}

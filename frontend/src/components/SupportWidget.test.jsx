@@ -167,7 +167,7 @@ describe('SupportWidget', () => {
     expect(card).toHaveTextContent('Add Grade 6 A')
     expect(card).toHaveTextContent('Already there, so left out: Grade 6 C')
     expect(api.samConfirm).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
     expect(await screen.findByText('Added 2 sections.')).toBeInTheDocument()
     expect(api.samConfirm).toHaveBeenCalledWith(3, 'tok')
     expect(onDataChanged).toHaveBeenCalledTimes(1)
@@ -209,9 +209,9 @@ describe('SupportWidget', () => {
     fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'add maths' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await screen.findByTestId('sam-action')
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
     expect(await screen.findByText('That was a while ago. Ask Sam again and confirm the new one.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled()
   })
 
   it('marks a delete in red and names the button Delete', async () => {
@@ -222,7 +222,7 @@ describe('SupportWidget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await screen.findByTestId('sam-action')
     expect(screen.getByRole('button', { name: 'Delete' })).toHaveClass('bg-red-600')
-    expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument()
     expect(screen.getByText("This can't be undone.")).toBeInTheDocument()
   })
 
@@ -235,11 +235,11 @@ describe('SupportWidget', () => {
     fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'send the cover' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await screen.findByTestId('sam-action')
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
     expect(api.samConfirm).not.toHaveBeenCalled()
     expect(screen.getByText(/This sends emails that can’t be taken back/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
     fireEvent.click(screen.getByRole('button', { name: 'Yes, send' }))
     expect(await screen.findByText('Sent to 1 teacher.')).toBeInTheDocument()
     expect(api.samConfirm).toHaveBeenCalledTimes(1)
@@ -305,7 +305,7 @@ describe('SupportWidget', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
       expect(screen.getByText('add maths')).toBeInTheDocument()
       expect(screen.getByText(/wasn’t confirmed in time/)).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument()
     } finally {
       Date.now = realNow
     }
@@ -322,7 +322,7 @@ describe('SupportWidget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
     fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'what does anil teach' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(await screen.findByTestId('sam-source')).toHaveTextContent('From your saved data: Teachers · Sam’s notes')
+    expect(await screen.findByTestId('sam-source')).toHaveTextContent('Based on your saved data (Teachers) · Sam’s notes · what you told me')
     fireEvent.click(within(screen.getByTestId('sam-refs')).getByRole('button', { name: 'Open Grade 8 A' }))
     expect(onOpenRef).toHaveBeenCalledWith({ type: 'section', id: 7, label: 'Grade 8 A' })
   })
@@ -333,7 +333,7 @@ describe('SupportWidget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
     fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'which day again?' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(await screen.findByTestId('sam-source')).toHaveTextContent('From our conversation and the help guide')
+    expect(await screen.findByTestId('sam-source')).toHaveTextContent('Based on what you told me')
   })
 
   it('shows a note Sam saved, lets the user forget it, and lists what Sam remembers', async () => {
@@ -444,7 +444,7 @@ describe('SupportWidget', () => {
     fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'add ravi' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await screen.findByTestId('sam-action')
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Do it in the app instead: Open Teachers' }))
     expect(onNavigate).toHaveBeenCalledWith('entry', 'teachers')
   })
@@ -484,5 +484,91 @@ describe('SupportWidget', () => {
     await waitFor(() => expect(screen.queryByLabelText('Your question')).not.toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
     expect(screen.getByLabelText('Your question')).toHaveValue('half typed')
+  })
+
+  it('shows the short answer first with details behind a button, and can copy it', async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.assign(navigator, { clipboard: { writeText } })
+    api.askSam.mockResolvedValueOnce({ reply: 'Open Class plans and set the periods.\nDetails:\nEach section has its own plan.', ticket: null, actions: [] })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'periods?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText(/Open Class plans and set the periods/)).toBeInTheDocument()
+    expect(screen.queryByText('Each section has its own plan.')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
+    expect(screen.getByText('Each section has its own plan.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalled())
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+  })
+
+  it('shows next-step buttons, blocked changes, the school and timetable, and keeps a waiting change in view', async () => {
+    api.samNext.mockResolvedValueOnce({ stage: 'has_timetable', done: 6, total: 6, next: { title: 'Check it', why: '', tab: 'timetable' }, steps: [], school: 'Keren School', timetable: { label: 'Version 3', status: 'draft' } })
+    api.askSam.mockResolvedValueOnce({
+      reply: 'Here is what I can do.', ticket: null,
+      buttons: [{ label: 'Open class plans', tab: 'entry', subView: 'plan' }],
+      blocked: [{ title: "Can't move that lesson", reason: 'Ravi teaches 8B then.' }],
+      actions: [{ token: 't', kind: 'lock_lessons', title: 'Lock lessons in Grade 8 A', context: 'Timetable in use: Version 3', changes: ['a', 'b', 'c', 'd', 'e', 'f'], warnings: [], undoable: true }],
+    })
+    const onNavigate = vi.fn()
+    render(<SupportWidget schoolId={3} onNavigate={onNavigate} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    expect(await screen.findByText('Keren School · Version 3 in use')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'lock and move' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    const card = await screen.findByTestId('sam-action')
+    expect(card).toHaveTextContent('Proposed change · needs your OK')
+    expect(card).toHaveTextContent('Timetable in use: Version 3')
+    expect(card).toHaveTextContent('6 changes · can be undone for an hour')
+    expect(within(card).queryByText('f')).not.toBeInTheDocument()
+    fireEvent.click(within(card).getByRole('button', { name: 'Review all 6 changes' }))
+    expect(within(card).getByText('f')).toBeInTheDocument()
+    expect(screen.getByTestId('sam-blocked')).toHaveTextContent("Can't move that lesson")
+    expect(screen.getByTestId('sam-waiting')).toHaveTextContent('Waiting for you: Lock lessons in Grade 8 A')
+    fireEvent.click(screen.getByRole('button', { name: 'Open class plans →' }))
+    expect(onNavigate).toHaveBeenCalledWith('entry', 'plan')
+  })
+
+  it('follows a timetable being made and says when it is ready', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      api.getTimetable = vi.fn().mockResolvedValueOnce({ status: 'generating' }).mockResolvedValueOnce({ status: 'draft' })
+      api.askSam.mockResolvedValueOnce({ reply: 'Ready to make it.', ticket: null, actions: [{ token: 't', kind: 'generate', title: 'Generate a timetable', changes: ['Make a new version'], warnings: [], undoable: false }] })
+      api.samConfirm.mockResolvedValueOnce({ message: 'Making Version 4 now.', details: [], undo_token: null, watch: { timetable_id: 9, label: 'Version 4' } })
+      const onDataChanged = vi.fn()
+      render(<SupportWidget schoolId={3} onDataChanged={onDataChanged} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+      fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'generate' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await screen.findByTestId('sam-action')
+      fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+      expect(await screen.findByText(/Making Version 4… this usually takes under a minute/)).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await screen.findByText('Version 4 is ready.')).toBeInTheDocument()
+      expect(api.getTimetable).toHaveBeenCalledWith(9)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('says it is picking up where it left off when there was a conversation before', async () => {
+    window.localStorage.setItem('rivelle:sam:3', JSON.stringify([{ role: 'user', content: 'earlier question' }, { role: 'assistant', content: 'earlier answer' }]))
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    expect(screen.getByTestId('sam-resumed')).toHaveTextContent('Picking up where you left off')
+    expect(screen.getByText('earlier answer')).toBeInTheDocument()
+  })
+
+  it('reports an upload started from the chat back into the chat', async () => {
+    api.askSam.mockResolvedValueOnce({ reply: 'That looks like your staff list.', ticket: null, actions: [], open_import: 'teachers' })
+    api.bulkImportPreview.mockImplementationOnce(() => new Promise(() => {})) // still reading
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByTestId('sam-file'), { target: { files: [new File(['x'], 'staff.xlsx')] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    fireEvent.click(within(await screen.findByTestId('sam-import')).getByRole('button', { name: 'Open' }))
+    act(() => reportImport({ what: 'Teachers list', file: 'staff.xlsx', stage: 'preview', ok: true, notes: ['Two Priyas'] }))
+    expect(await screen.findByText('Read staff.xlsx. Check what was found in the upload window, 1 thing to look at.')).toBeInTheDocument()
   })
 })

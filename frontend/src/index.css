@@ -67,3 +67,8 @@ body {
 .sam-big { font-size: 1.0625rem; }
 .sam-big .text-xs { font-size: 0.875rem; line-height: 1.35rem; }
 .sam-big .text-sm { font-size: 1rem; line-height: 1.6rem; }
+
+/* Sam's "working on it" lines: a small spinner (still for reduced motion). */
+.sam-spin { width: 0.6rem; height: 0.6rem; border: 2px solid currentColor; border-right-color: transparent; border-radius: 9999px; vertical-align: -1px; animation: sam-spin 0.8s linear infinite; }
+@keyframes sam-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sam-spin { animation: none; } }

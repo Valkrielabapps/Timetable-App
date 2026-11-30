@@ -415,8 +415,8 @@ TOOLS = {
 _CHANGES = (
     "Making changes: when they ask you to do something your propose_ tools cover, call the tool, with "
     "`understood` saying in one plain sentence what you understood they want. It shows them a card with that "
-    "sentence, exactly what will change, and a Confirm button; nothing changes until they press it. Then say in "
-    "one short sentence that the card shows what you understood and ask them to check it and press Confirm, or "
+    "sentence, exactly what will change, and a Apply button; nothing changes until they press it. Then say in "
+    "one short sentence that the card shows what you understood and ask them to check it and press Apply, or "
     "tell you what's wrong. Never say a change is done. "
     "If something needed is missing (how many periods, which sections, which teacher), ask one short question "
     "first. If a tool says it can't, explain why in plain words. Don't propose changes they didn't ask for, but "
@@ -535,7 +535,12 @@ def _system(school: School, role: str, screen: str | None, user_name: str | None
         "to make their timetable with less time and effort. Many are not used to software, so you help them get "
         "unstuck and know what to do next.\n\n"
         "How to write:\n"
-        "- Short. At most 3 short sentences, or up to 4 numbered steps. No long paragraphs, no headings.\n"
+        "- Short. At most 3 short sentences, or up to 4 numbered steps. No long paragraphs, no headings. If "
+        "more detail would really help, put the short answer first, then a line that says just 'Details:' and the "
+        "extra lines after it; the chat hides them behind 'Show details'.\n"
+        "- For the obvious next step, use show_buttons rather than describing where to click.\n"
+        "- Never show numbers from inside the system (ids like [12], error codes, technical messages); say it in "
+        "words.\n"
         "- Simple everyday words. Say rule (not constraint), section (not class group), weekly plan (not "
         "requirement), \"can't be made\" (not infeasible), upload (not ingest). Never say solver, parameter, "
         "entity, field, API, backend or database.\n"
@@ -604,6 +609,10 @@ class SamReply:
     refs: list[dict] = field(default_factory=list)
     # What Sam checked in the saved data, and whether it used notes / the chat.
     sources: dict | None = None
+    # Buttons for the next steps ({label, tab, subView}).
+    buttons: list[dict] = field(default_factory=list)
+    # Changes Sam tried to prepare but couldn't, and why ({title, reason}).
+    blocked: list[dict] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
 
@@ -631,7 +640,7 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
     # doesn't pay for the whole history again.
     convo[-1] = {"role": convo[-1]["role"], "content": [
         {"type": "text", "text": convo[-1]["content"], "cache_control": {"type": "ephemeral"}}]}
-    tools = [{"name": name, **spec} for name, (_, spec) in TOOLS.items()] + [ASK_CHOICE_TOOL]
+    tools = [{"name": name, **spec} for name, (_, spec) in TOOLS.items()] + [ASK_CHOICE_TOOL, BUTTONS_TOOL]
     can_change = user is not None and role in ("owner", "admin")
     if can_change:
         tools += sam_memory.NOTE_TOOLS
@@ -699,6 +708,16 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
                 results.append({"type": "tool_result", "tool_use_id": call.id, "content": json.dumps(res)})
                 out.looked_at.append(call.name)
                 continue
+            if call.name == "show_buttons":
+                for b in (args.get("buttons") or [])[:3]:
+                    tgt = BUTTON_TARGETS.get(str((b or {}).get("target")))
+                    label = " ".join(str((b or {}).get("label") or "").split())[:40]
+                    if tgt and label:
+                        out.buttons.append({"label": label, "tab": tgt[0], "subView": tgt[1],
+                                            "check_setup": b.get("target") == "check_setup"})
+                results.append({"type": "tool_result", "tool_use_id": call.id, "content": json.dumps({"shown": True})})
+                out.looked_at.append(call.name)
+                continue
             if call.name == "ask_choice":
                 opts = [" ".join(str(o).split())[:80] for o in (args.get("options") or []) if str(o).strip()][:5]
                 out.choices = {"question": str(args.get("question") or "")[:300], "options": opts}
@@ -720,7 +739,7 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
                     content, is_error = json.dumps(fn(db, school, args), default=str)[:12000], False
                 except Exception as e:
                     log.exception("Sam tool %s failed", call.name)
-                    content, is_error = json.dumps({"error": f"couldn't look that up ({type(e).__name__})"}), True
+                    content, is_error = json.dumps({"error": "couldn't look that up just now"}), True
             out.looked_at.append(call.name)
             results.append({"type": "tool_result", "tool_use_id": call.id, "content": content, "is_error": is_error})
         convo.append({"role": "user", "content": results})
@@ -735,9 +754,39 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
     except Exception:  # noqa: BLE001 - links are a help, never a reason to fail
         log.exception("Sam: couldn't find references for school %s", school.id)
     out.sources = sam_memory.sources(out.looked_at, bool(notes_text), len(messages) > 1 or bool(earlier),
-                                     bool(out.actions))
+                                     bool(out.actions),
+                                     any(a.get("kind") in ("move_lesson", "generate") for a in out.actions))
     log.info("Sam school=%s tools=%s in=%s out=%s", school.id, out.looked_at, out.input_tokens, out.output_tokens)
     return out
+
+
+_TIMETABLE_KINDS = {"move_lesson", "lock_lessons", "update_timetable", "generate", "version_rename",
+                    "version_current", "version_delete", "cover", "send_cover", "replace_teacher"}
+_BLOCK_TITLES = {
+    "propose_generate": "Can't make the timetable yet",
+    "propose_move_lesson": "Can't move that lesson",
+    "propose_cover": "Can't arrange that cover",
+    "propose_invite": "Can't send that invite",
+}
+
+# Where a button in a reply can go: (tab, sub-page).
+BUTTON_TARGETS = {
+    "setup": ("entry", "setup"), "subjects": ("entry", "subjects"), "teachers": ("entry", "teachers"),
+    "plan": ("entry", "plan"), "constraints": ("constraints", None), "timetable": ("timetable", None),
+    "check_setup": ("timetable", None), "settings": ("settings", None), "dashboard": ("dashboard", None),
+}
+
+BUTTONS_TOOL = {
+    "name": "show_buttons",
+    "description": ("Show up to 3 buttons under your reply for the obvious next steps, instead of describing where "
+                    "to click - e.g. 'Open class plans' -> plan, 'Check setup' -> check_setup, 'Review the "
+                    "matches' -> teachers. Each opens that screen."),
+    "input_schema": {"type": "object", "properties": {"buttons": {"type": "array", "maxItems": 3, "items": {
+        "type": "object", "properties": {
+            "label": {"type": "string", "description": "2-4 words, starting with a verb"},
+            "target": {"type": "string", "enum": list(BUTTON_TARGETS)}},
+        "required": ["label", "target"]}}}, "required": ["buttons"]},
+}
 
 
 def _propose(db, school, user, role, name, args, out: SamReply) -> str:
@@ -745,6 +794,8 @@ def _propose(db, school, user, role, name, args, out: SamReply) -> str:
     Sam is told back is what the card says, and that nothing has changed."""
     from fastapi import HTTPException
     if user is None or role not in ("owner", "admin"):
+        out.blocked.append({"title": "Only admins can make changes",
+                            "reason": "You can look at everything, but a school admin needs to make this change."})
         return json.dumps({"cannot": "Only a school admin can make changes."})
     if len(out.actions) >= 3:
         return json.dumps({"cannot": "That's enough changes for one message; confirm these first."})
@@ -753,15 +804,22 @@ def _propose(db, school, user, role, name, args, out: SamReply) -> str:
     try:
         prop = sam_actions.BUILDERS[name](db, school, user, role, args)
     except sam_actions.ActionError as e:
+        out.blocked.append({"title": _BLOCK_TITLES.get(name, "Couldn't prepare that"), "reason": str(e)})
         return json.dumps({"cannot": str(e)})
     except HTTPException as e:
         db.rollback()
-        return json.dumps({"cannot": e.detail if isinstance(e.detail, str) else "That can't be done right now."})
+        reason = e.detail if isinstance(e.detail, str) else "That can't be done right now."
+        out.blocked.append({"title": _BLOCK_TITLES.get(name, "Couldn't prepare that"), "reason": reason})
+        return json.dumps({"cannot": reason})
     except Exception as e:  # noqa: BLE001
         db.rollback()
         log.exception("Sam proposal %s failed", name)
-        return json.dumps({"cannot": f"Something went wrong preparing that ({type(e).__name__})."})
+        out.blocked.append({"title": "Couldn't prepare that", "reason": "Something went wrong on our side."})
+        return json.dumps({"cannot": "Something went wrong preparing that. Suggest doing it in the app, or support."})
     prop["understood"] = understood or None
+    if prop.get("kind") in _TIMETABLE_KINDS:
+        cur = _current(db, school)
+        prop["context"] = f"Timetable in use: {_version_name(cur)}" if cur else "No timetable yet"
     out.actions.append(prop)
     return json.dumps({
         "shown_to_user_with_confirm_button": True, "title": prop["title"], "changes": prop["changes"],
