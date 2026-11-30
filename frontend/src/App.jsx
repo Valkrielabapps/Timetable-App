@@ -1162,6 +1162,14 @@ function App() {
         schoolId={selectedSchoolId}
         screen={tab === 'entry' ? dataEntrySubView : tab}
         onNavigate={handleNavigate}
+        canEdit={!isViewer}
+        onOpenRef={(ref) => {
+          // A section, teacher, subject, rule or version Sam named.
+          if (ref.type === 'section') handleOpenSection(ref.id, 'plan')
+          else if (ref.type === 'teacher' || ref.type === 'rule') handleFix({ type: ref.type, id: ref.id })
+          else if (ref.type === 'subject') handleNavigate('entry', 'subjects')
+          else if (ref.type === 'version') setTab('timetable')
+        }}
         onDataChanged={() => {
           // Sam changed something: show it everywhere straight away.
           if (selectedSchoolId) loadSchoolData(selectedSchoolId)

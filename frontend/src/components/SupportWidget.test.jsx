@@ -2,7 +2,7 @@ import React from 'react'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn(), samConfirm: vi.fn(), samUndo: vi.fn(), samNext: vi.fn(() => Promise.resolve(null)), bulkImportPreview: vi.fn(), bulkImportTemplateUrl: vi.fn(() => '#') } }))
+vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn(), samConfirm: vi.fn(), samUndo: vi.fn(), samNext: vi.fn(() => Promise.resolve(null)), bulkImportPreview: vi.fn(), samNotes: vi.fn(), samForgetNote: vi.fn(), bulkImportTemplateUrl: vi.fn(() => '#') } }))
 import { api } from '../api'
 import SupportWidget from './SupportWidget'
 import { act } from 'react'
@@ -308,5 +308,57 @@ describe('SupportWidget', () => {
     } finally {
       Date.now = realNow
     }
+  })
+
+  it('links what a reply names, says where it came from, and opens the thing', async () => {
+    api.askSam.mockResolvedValueOnce({
+      reply: 'In your saved setup, Anil teaches Maths to Grade 8 A.', ticket: null, actions: [],
+      refs: [{ type: 'teacher', id: 4, label: 'Anil' }, { type: 'section', id: 7, label: 'Grade 8 A' }],
+      sources: { saved: ['Teachers'], notes: true, conversation: true },
+    })
+    const onOpenRef = vi.fn()
+    render(<SupportWidget schoolId={3} onOpenRef={onOpenRef} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'what does anil teach' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByTestId('sam-source')).toHaveTextContent('From your saved data: Teachers · Sam’s notes')
+    fireEvent.click(within(screen.getByTestId('sam-refs')).getByRole('button', { name: 'Open Grade 8 A' }))
+    expect(onOpenRef).toHaveBeenCalledWith({ type: 'section', id: 7, label: 'Grade 8 A' })
+  })
+
+  it('says when an answer is from the conversation, not saved data', async () => {
+    api.askSam.mockResolvedValueOnce({ reply: 'You said Thursday.', ticket: null, actions: [], sources: { saved: [], notes: false, conversation: true } })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'which day again?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByTestId('sam-source')).toHaveTextContent('From our conversation and the help guide')
+  })
+
+  it('shows a note Sam saved, lets the user forget it, and lists what Sam remembers', async () => {
+    api.askSam.mockResolvedValueOnce({ reply: 'I’ll remember that.', ticket: null, actions: [], notes_changed: [{ id: 5, text: 'Saturday is a half day.', action: 'remembered' }] })
+    api.samForgetNote.mockResolvedValue(null)
+    api.samNotes.mockResolvedValue([{ id: 6, text: 'Grade 11 has two streams.' }])
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'saturday is half day' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText('Saturday is a half day.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Forget' }))
+    await waitFor(() => expect(api.samForgetNote).toHaveBeenCalledWith(3, 5))
+    expect(await screen.findByText(/Forgotten:/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'What Sam remembers' }))
+    expect(await screen.findByText('Grade 11 has two streams.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }))
+    expect(screen.getByLabelText('Your question')).toBeInTheDocument()
+  })
+
+  it('shows every setup step with what is done in the next-step card', async () => {
+    api.samNext.mockResolvedValueOnce({ stage: 'setting_up', done: 1, total: 6, next: { title: 'Set your school week', why: 'Pick the days.', tab: 'entry', subView: 'setup' },
+      steps: [{ title: 'Add your classes and sections', done: true }, { title: 'Set your school week', done: false }] })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    const list = await screen.findByRole('list', { name: 'Setup steps' })
+    expect(within(list).getByText('Add your classes and sections').closest('li')).toHaveClass('line-through')
   })
 })

@@ -70,7 +70,7 @@ function transcript(messages) {
     .join('\n\n')
 }
 
-export default function SupportWidget({ schoolId, screen, onNavigate, onDataChanged }) {
+export default function SupportWidget({ schoolId, screen, onNavigate, onDataChanged, onOpenRef, canEdit = true }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [form, setForm] = useState(null) // null | { category, subject, message }
   // { role, content, ticket?, error?, actions?, choices? } - kept per school
@@ -81,6 +81,8 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   const [nextStep, setNextStep] = useState(null)
   const [attachment, setAttachment] = useState(null) // a File for the next message
   const [importing, setImporting] = useState(null) // { kind, file } in the upload window
+  const [notesOpen, setNotesOpen] = useState(false)
+  const [notes, setNotes] = useState(null) // what Sam remembers, when that list is open
   const fileRef = useRef(null)
   const [lastImport, setLastImport] = useState(() => recentImport())
   const menuRef = useRef(null)
@@ -193,6 +195,9 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
           ticket: res.ticket || null,
           actions: (res.actions || []).map((a) => ({ ...a, state: 'pending', at: Date.now() })),
           choices: res.choices?.options?.length ? res.choices : null,
+          refs: res.refs || [],
+          sources: res.sources || null,
+          notesChanged: res.notes_changed || [],
           importOffer: res.open_import && file ? { kind: res.open_import, file } : null,
         },
       ])
@@ -214,6 +219,30 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   }
 
   askRef.current = ask
+
+  async function openNotes() {
+    setNotesOpen(true)
+    setNotes(null)
+    try {
+      setNotes(await api.samNotes(schoolId))
+    } catch {
+      setNotes([])
+    }
+  }
+
+  async function forgetNote(id) {
+    try {
+      await api.samForgetNote(schoolId, id)
+      setNotes((n) => n?.filter((x) => x.id !== id) ?? n)
+      setMessages((prev) =>
+        prev.map((m) => (m.notesChanged?.some((c) => c.id === id)
+          ? { ...m, notesChanged: m.notesChanged.map((c) => (c.id === id ? { ...c, action: 'forgotten' } : c)) }
+          : m)),
+      )
+    } catch {
+      // Already gone: nothing to do.
+    }
+  }
 
   // A change card's buttons. Index of the message and of the card in it.
   function setCard(mi, ai, patch) {
@@ -294,7 +323,16 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                     {canAsk ? 'Ask anything about using Rivelle' : 'We usually reply within one working day.'}
                   </p>
                 </div>
-                {canAsk && messages.length > 0 && (
+                {canAsk && (
+                  <button
+                    type="button"
+                    onClick={() => (notesOpen ? setNotesOpen(false) : openNotes())}
+                    className="rounded-md px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100"
+                  >
+                    {notesOpen ? 'Back to chat' : 'What Sam remembers'}
+                  </button>
+                )}
+                {canAsk && messages.length > 0 && !notesOpen && (
                   <button
                     type="button"
                     onClick={() => setMessages([])}
@@ -306,7 +344,28 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                 )}
               </div>
 
-              {canAsk && (
+              {canAsk && notesOpen && (
+                <div className="flex-1 overflow-y-auto px-4 py-3 text-sm" data-testid="sam-notes">
+                  <p className="text-xs text-slate-500">
+                    Things your school told Sam that aren’t saved anywhere else in Rivelle. Sam uses them in every chat.
+                  </p>
+                  {notes === null && <p className="mt-3 text-slate-400">Loading…</p>}
+                  {notes?.length === 0 && <p className="mt-3 text-slate-500">Nothing yet. Tell Sam something worth remembering, like “Saturday is a half day”.</p>}
+                  <ul className="mt-3 space-y-2">
+                    {notes?.map((n) => (
+                      <li key={n.id} className="flex items-start gap-2 rounded-md border border-slate-200 p-2">
+                        <span className="flex-1 text-slate-800">{n.text}</span>
+                        {canEdit && (
+                          <button type="button" onClick={() => forgetNote(n.id)} className="text-xs font-medium text-slate-500 hover:text-red-600">
+                            Forget
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {canAsk && !notesOpen && (
                 <>
                   <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3" aria-live="polite">
                     {messages.length === 0 && (
@@ -319,7 +378,17 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                             <p className="text-xs font-medium text-slate-500">
                               Next step{nextStep.total ? ` · ${nextStep.done} of ${nextStep.total} done` : ''}
                             </p>
-                            <p className="mt-0.5 text-sm font-medium text-slate-900">{step.title}</p>
+                            {nextStep.steps?.length > 0 && (
+                              <ol className="mt-1.5 space-y-0.5 text-xs" aria-label="Setup steps">
+                                {nextStep.steps.map((st) => (
+                                  <li key={st.title} className={st.done ? 'text-slate-400 line-through' : 'text-slate-700'}>
+                                    <span aria-hidden="true">{st.done ? '✓ ' : '○ '}</span>
+                                    {st.title}
+                                  </li>
+                                ))}
+                              </ol>
+                            )}
+                            <p className="mt-1.5 text-sm font-medium text-slate-900">{step.title}</p>
                             <p className="mt-0.5 text-xs text-slate-600">{step.why}</p>
                             {step.tab && onNavigate && (
                               <button
@@ -362,6 +431,21 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                         >
                           {m.role === 'assistant' && !m.error ? m.content.replace(/\*\*(.+?)\*\*/g, '$1') : m.content}
                         </div>
+                        {m.role === 'assistant' && !m.error && (
+                          <MessageExtras
+                            m={m}
+                            canEdit={canEdit}
+                            onForget={forgetNote}
+                            onOpenRef={
+                              onOpenRef
+                                ? (ref) => {
+                                    onOpenRef(ref)
+                                    setMenuOpen(false)
+                                  }
+                                : null
+                            }
+                          />
+                        )}
                         {m.actions?.map((card, ai) => (
                           <ActionCard
                             key={ai}
@@ -585,6 +669,53 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
       <AnimatePresence>
         {form && <TicketModal initial={form} schoolId={schoolId} onClose={() => setForm(null)} />}
       </AnimatePresence>
+    </>
+  )
+}
+
+// Under one of Sam's replies: notes it saved or forgot, links to what it
+// named, and where the answer came from.
+const REF_WORD = { section: 'Open', teacher: 'Open', subject: 'Open', rule: 'Open rule', version: 'Open' }
+
+function MessageExtras({ m, canEdit, onForget, onOpenRef }) {
+  const s = m.sources
+  let from = null
+  if (s) {
+    const bits = [...(s.saved || [])]
+    if (s.notes) bits.push('Sam’s notes')
+    if (bits.length) from = `From your saved data: ${bits.join(' · ')}`
+    else from = s.conversation ? 'From our conversation and the help guide' : 'From the help guide'
+  }
+  return (
+    <>
+      {m.notesChanged?.map((n) => (
+        <p key={n.id} className="mt-1.5 flex items-center gap-2 text-xs text-slate-600">
+          <span>
+            {n.action === 'remembered' ? 'Remembered: ' : 'Forgotten: '}
+            <span className="text-slate-800">{n.text}</span>
+          </span>
+          {n.action === 'remembered' && canEdit && (
+            <button type="button" onClick={() => onForget(n.id)} className="font-medium text-slate-500 underline hover:text-slate-800">
+              Forget
+            </button>
+          )}
+        </p>
+      ))}
+      {onOpenRef && m.refs?.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap gap-1.5" data-testid="sam-refs">
+          {m.refs.map((r) => (
+            <button
+              key={`${r.type}-${r.id}`}
+              type="button"
+              onClick={() => onOpenRef(r)}
+              className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700 hover:bg-slate-200"
+            >
+              {REF_WORD[r.type] || 'Open'} {r.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {from && <p className="mt-1 text-[11px] text-slate-400" data-testid="sam-source">{from}</p>}
     </>
   )
 }

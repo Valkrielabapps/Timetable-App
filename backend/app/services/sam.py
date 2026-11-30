@@ -18,6 +18,7 @@ rules" stays a teacher.
 """
 from __future__ import annotations
 
+import contextvars
 import difflib
 import json
 import logging
@@ -29,11 +30,12 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.school import (
-    ClassGroup, Constraint, ElectiveBlock, Period, School, Subject, SubjectRequirement,
+    ClassGroup, Constraint, ElectiveBlock, Period, SamNote, School, Subject, SubjectRequirement,
     Teacher, Timetable, TimetableEntry,
 )
 from app.services import plans as _plans
 from app.services import sam_actions
+from app.services import sam_memory
 from app.services import sam_language as _lang
 from app.services import sam_actions_comms
 from app.services.setup_check import check_setup
@@ -271,7 +273,7 @@ def free_teachers(db: Session, school: School, args: dict) -> dict:
     return {"timetable": _version_name(cur), "day": _DAYS[day], "period": number, "free": free[:60], "count": len(free)}
 
 
-def next_steps(db: Session, school: School) -> dict:
+def _next_step(db: Session, school: School) -> dict:
     """Where the school is on the way to a timetable, and the one thing to do
     next - the same order as the steps along the top of the app. Plain
     counts and the setup check; no AI. Used for Sam's context, the
@@ -313,6 +315,8 @@ def next_steps(db: Session, school: School) -> dict:
     done = sum(1 for ok, _ in basics if ok)
     total = len(basics) + 1
     nothing = not sections and not n_lessons and not n_subjects and not n_teachers
+    _STEPS.set([{"title": st["title"], "done": ok} for ok, st in basics]
+               + [{"title": "Generate your timetable", "done": cur is not None}])
     for ok, s in basics:
         if not ok:
             return {"stage": "new" if nothing else "setting_up", "done": done, "total": total, "next": s}
@@ -336,6 +340,24 @@ def next_steps(db: Session, school: School) -> dict:
     return {"stage": "has_timetable", "done": total, "total": total, "next": step(
         "Check the timetable, then share it",
         "Look through it, drag anything you want moved, then export it as Excel or PDF.", "timetable")}
+
+
+_STEPS: contextvars.ContextVar = contextvars.ContextVar("sam_steps", default=None)
+
+
+def next_steps(db: Session, school: School) -> dict:
+    """Where the school is on the way to a timetable: the one next step
+    (`next`, with where to go), and every step with whether it's done
+    (`steps`), in the order of the steps along the top of the app. Plain
+    counts and the setup check; no AI. Used for Sam's context, the
+    `whats_next` tool and the "Next step" card in the chat panel."""
+    token = _STEPS.set(None)
+    try:
+        out = _next_step(db, school)
+        out["steps"] = _STEPS.get() or []
+        return out
+    finally:
+        _STEPS.reset(token)
 
 
 def whats_next(db: Session, school: School, args: dict) -> dict:
@@ -415,6 +437,13 @@ ASK_CHOICE_TOOL = {
         "options": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 5}},
         "required": ["question", "options"]},
 }
+
+
+def _progress_lines(progress: dict | None) -> str:
+    steps = (progress or {}).get("steps") or []
+    if not steps:
+        return ""
+    return "Setup steps: " + "; ".join(f"{'done' if st['done'] else 'not done'}: {st['title']}" for st in steps) + "\n"
 
 
 def _snapshot(db: Session, school: School, progress: dict | None) -> str:
@@ -515,8 +544,16 @@ def _system(school: School, role: str, screen: str | None, user_name: str | None
         "Keeping track:\n"
         "- Follow the whole conversation. 'Him', 'that section', 'do the same for 8B', 'no, Thursday' refer to "
         "what was said before; use it instead of asking again.\n"
-        "- You always know where the school is (see School right now). Use it: don't suggest steps that are done, "
-        "and mention what's in the way when it matters to their question.\n\n"
+        "- You always know where the school is (see School right now, Setup steps, School setup). Use it: don't "
+        "suggest steps that are done, pick up where they left off, and mention what's in the way when it matters.\n"
+        "- Never ask for something that's already saved (their week, grades, teachers, a teacher's subjects, the "
+        "plans, rules, notes) - look it up instead. Ask only for what isn't saved anywhere.\n"
+        "- Name the exact thing you mean: the section (Grade 8 A), teacher, subject, rule or timetable version "
+        "(Version 3), as it's written in the app. The chat turns those names into links.\n"
+        "- Say where a fact comes from when it matters: 'In your saved setup, Ravi teaches...' for saved data, "
+        "'You said earlier...' for the conversation, 'From my notes...' for school notes. If the chat and the "
+        "saved data disagree, trust the saved data and say so.\n"
+        "- Fit the steps to who they are and how their school is set up (What they can do, School setup).\n\n"
         "When something isn't clear:\n"
         "- Never guess at a change. If a detail is missing or could mean two things (two teachers with that name, "
         "which day, how many periods, which sections), ask one focused question with ask_choice, giving the "
@@ -556,6 +593,12 @@ class SamReply:
     open_import: str | None = None
     # A focused follow-up question with tap-to-answer options.
     choices: dict | None = None
+    # Notes Sam saved or forgot this turn ({id, text, action}).
+    notes_changed: list[dict] = field(default_factory=list)
+    # What the reply names, as links ({type, id, label}).
+    refs: list[dict] = field(default_factory=list)
+    # What Sam checked in the saved data, and whether it used notes / the chat.
+    sources: dict | None = None
     input_tokens: int = 0
     output_tokens: int = 0
 
@@ -586,6 +629,7 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
     tools = [{"name": name, **spec} for name, (_, spec) in TOOLS.items()] + [ASK_CHOICE_TOOL]
     can_change = user is not None and role in ("owner", "admin")
     if can_change:
+        tools += sam_memory.NOTE_TOOLS
         tools += sam_actions.tools()
         if attachment:
             tools.append(sam_actions_comms.OPEN_IMPORT_TOOL)
@@ -596,6 +640,12 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
         progress = None
     system = _system(school, role, screen, user_name, progress, recent_import, can_change,
                      snapshot=_snapshot(db, school, progress), earlier=earlier, language=language)
+    notes_text = sam_memory.notes_block(db, school.id)
+    system[-1]["text"] += (
+        "\nSchool setup (saved): " + (sam_memory.setup(db, school) or "nothing yet") + "\n"
+        "What they can do: " + sam_memory.can_do(role) + "\n"
+        + _progress_lines(progress) + notes_text
+    )
     if attachment:
         system[-1]["text"] += (
             "\n\n<attached_file>" + json.dumps(attachment, ensure_ascii=False)[:500] + "</attached_file>\n"
@@ -630,6 +680,20 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
                     "subject": str(args.get("subject", "Help with Rivelle"))[:150],
                     "summary": str(args.get("summary", ""))[:2000],
                 }
+            if call.name in ("remember_note", "forget_note"):
+                if not can_change:
+                    res = {"cannot": "Only a school admin can change Sam's notes."}
+                elif call.name == "remember_note":
+                    res = sam_memory.remember(db, school.id, getattr(user, "id", None), args.get("text"))
+                    if res.get("remembered"):
+                        out.notes_changed.append({"id": res["id"], "text": res["text"], "action": "remembered"})
+                else:
+                    res = sam_memory.forget(db, school.id, args.get("id"))
+                    if res.get("forgotten"):
+                        out.notes_changed.append({"id": res["id"], "text": res["text"], "action": "forgotten"})
+                results.append({"type": "tool_result", "tool_use_id": call.id, "content": json.dumps(res)})
+                out.looked_at.append(call.name)
+                continue
             if call.name == "ask_choice":
                 opts = [" ".join(str(o).split())[:80] for o in (args.get("options") or []) if str(o).strip()][:5]
                 out.choices = {"question": str(args.get("question") or "")[:300], "options": opts}
@@ -661,6 +725,12 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
             "or send it to the support team?"
         )
         out.ticket = out.ticket or {"subject": "Question for support", "summary": messages[-1]["content"][:2000]}
+    try:
+        out.refs = sam_memory.refs(db, school.id, out.reply)
+    except Exception:  # noqa: BLE001 - links are a help, never a reason to fail
+        log.exception("Sam: couldn't find references for school %s", school.id)
+    out.sources = sam_memory.sources(out.looked_at, bool(notes_text), len(messages) > 1 or bool(earlier),
+                                     bool(out.actions))
     log.info("Sam school=%s tools=%s in=%s out=%s", school.id, out.looked_at, out.input_tokens, out.output_tokens)
     return out
 

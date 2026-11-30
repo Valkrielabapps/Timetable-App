@@ -567,6 +567,24 @@ class SchoolAlias(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class SamNote(Base):
+    """Something the school told Sam that isn't saved anywhere else in the
+    app - "Saturday is a half day", "Grade 11 has two streams", "Mrs Rao is
+    the timetable coordinator" - so it isn't asked again in a later chat.
+
+    Written by Sam when an admin tells it something worth keeping (and says
+    so in the chat, with Forget next to it); shown to Sam on every turn and
+    listed under "What Sam remembers". Never about students.
+    """
+    __tablename__ = "sam_notes"
+
+    id = Column(Integer, primary_key=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), nullable=False, index=True)
+    text = Column(String(300), nullable=False)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class Timetable(Base):
     """A generated schedule (one solver run's output).
 

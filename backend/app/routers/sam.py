@@ -113,7 +113,8 @@ def ask_sam(
             status_code=503, detail="Sam ran into a problem answering that. Please raise a ticket and we'll look into it.",
         )
     return {"reply": answer.reply, "ticket": answer.ticket, "actions": answer.actions,
-            "open_import": answer.open_import, "choices": answer.choices}
+            "open_import": answer.open_import, "choices": answer.choices,
+            "notes_changed": answer.notes_changed, "refs": answer.refs, "sources": answer.sources}
 
 
 def _trimmed(imp: RecentImport | None) -> dict | None:
@@ -189,3 +190,29 @@ def _earlier(older: list[dict]) -> str | None:
             cards = [ln for ln in m["content"].splitlines() if ln.startswith("[Card ")]
             lines += cards[:3]
     return "\n".join(lines[-40:])[:4000] or None
+
+
+@router.get("/{school_id}/sam/notes")
+def list_sam_notes(
+    school_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """What Sam remembers about this school (things told in earlier chats)."""
+    require_school_access(db, current_user, school_id, min_role="viewer", allow_locked=True)
+    from app.services import sam_memory
+    return [{"id": n.id, "text": n.text, "created_at": n.created_at} for n in sam_memory.notes(db, school_id)]
+
+
+@router.delete("/{school_id}/sam/notes/{note_id}", status_code=204)
+def delete_sam_note(
+    school_id: int,
+    note_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_school_access(db, current_user, school_id, min_role="admin", allow_locked=True)
+    from app.services import sam_memory
+    res = sam_memory.forget(db, school_id, note_id)
+    if not res.get("forgotten"):
+        raise HTTPException(status_code=404, detail="That note isn't there.")
