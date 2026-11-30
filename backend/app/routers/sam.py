@@ -216,3 +216,41 @@ def delete_sam_note(
     res = sam_memory.forget(db, school_id, note_id)
     if not res.get("forgotten"):
         raise HTTPException(status_code=404, detail="That note isn't there.")
+
+
+class FeedbackIn(BaseModel):
+    helpful: bool
+    # wrong | unclear | not_helpful | other (only when not helpful)
+    reason: str | None = Field(default=None, max_length=20)
+    comment: str | None = Field(default=None, max_length=1000)
+    question: str = Field(default="", max_length=2000)
+    reply: str = Field(default="", max_length=4000)
+    screen: str | None = Field(default=None, max_length=30)
+
+
+_REASONS = {"wrong": "Wrong", "unclear": "Unclear", "not_helpful": "Didn't help", "other": "Other"}
+
+
+@router.post("/{school_id}/sam/feedback", status_code=204)
+def sam_feedback(
+    school_id: int,
+    payload: FeedbackIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """A thumbs up or down on one of Sam's answers. A down goes to the admin
+    page's Problems list (kind sam_feedback) with the question and the
+    answer, so wrong or unclear answers can be fixed in the guide."""
+    require_school_access(db, current_user, school_id, min_role="viewer", allow_locked=True)
+    check_quota(f"sam-feedback:{current_user.id}", limit=60, window_seconds=3600)
+    if payload.helpful:
+        log.info("Sam answer marked helpful (school %s)", school_id)
+        return
+    from app.services import problem_log
+    why = _REASONS.get(payload.reason or "", "Not helpful")
+    question = " ".join(payload.question.split())[:150]
+    problem_log.record(
+        "sam_feedback", f"{why}: {question}" if question else why, school_id=school_id, user_id=current_user.id,
+        detail={"reason": payload.reason, "comment": (payload.comment or "").strip() or None,
+                "question": payload.question, "reply": payload.reply, "screen": payload.screen},
+    )

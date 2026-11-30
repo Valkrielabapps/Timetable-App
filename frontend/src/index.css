@@ -61,3 +61,9 @@ body {
 .animate-glow-pulse {
   animation: glow-pulse 6s ease-in-out infinite;
 }
+
+
+/* Sam's panel with larger text (the A+ button): every size one step up. */
+.sam-big { font-size: 1.0625rem; }
+.sam-big .text-xs { font-size: 0.875rem; line-height: 1.35rem; }
+.sam-big .text-sm { font-size: 1rem; line-height: 1.6rem; }

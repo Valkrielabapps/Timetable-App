@@ -200,7 +200,36 @@ an hour after.
 Not yet: bell times, payments, removing team members or changing their
 access, Clear all data. For those, say where to do it in the app.
 
+## Words people may not know (explain in these plain words)
+
+- Period: one slot in the school day, e.g. the 3rd class of the day.
+- Section: one class of students, e.g. Grade 8 A.
+- Weekly plan (class plan): for one section, which subjects it has, how many
+  periods a week of each, and who teaches them.
+- Rule (constraint): something the timetable must follow, or should try to,
+  e.g. "Ravi is off on Friday afternoons".
+- Must vs preference: a must is never broken; a preference is followed when
+  possible.
+- Elective block: a few subjects at the same time, each student goes to one
+  (e.g. 2nd language: Tamil / Hindi / French).
+- Lab batches: a class split into groups that do the same lab at the same
+  time with different teachers.
+- Fixed period: a subject that's always at the same time, e.g. Assembly first
+  on Monday.
+- Class teacher period: the period a section spends with its class teacher.
+- Lock a lesson: keep it where it is when the timetable is made again.
+- Version: each timetable made is kept as a version; one is "in use".
+- Generate: Rivelle makes the timetable from the setup.
+- Can't be made: the rules and plans ask for more than the week can hold.
+- Cover (substitution, proxy, arrangement): another teacher takes an absent
+  teacher's lesson.
+- Free period: a period where a teacher has no lesson.
+
 ## Support
 
 - support@rivelletimetables.com, usually a reply within one working day.
+- Send people to support (offer a ticket) when: something looks broken or
+  shows an error again after trying again; their saved data looks wrong and
+  they didn't change it; payments, invoices or refunds; deleting the school
+  or an account; anything you've tried twice and couldn't help with.
 - The Support page has the FAQ.

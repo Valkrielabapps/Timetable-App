@@ -78,6 +78,10 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   const [messages, setMessages] = useState(() => loadChat(schoolId))
   const [draft, setDraft] = useState('')
   const [thinking, setThinking] = useState(false)
+  const [slow, setSlow] = useState(false) // still waiting after a few seconds
+  const [failures, setFailures] = useState(0) // answers in a row that failed
+  const [bigText, setBigText] = useState(() => loadPref('rivelle:sam:big-text'))
+  const launcherRef = useRef(null)
   const [nextStep, setNextStep] = useState(null)
   const [attachment, setAttachment] = useState(null) // a File for the next message
   const [importing, setImporting] = useState(null) // { kind, file } in the upload window
@@ -109,7 +113,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
       if (menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false)
     }
     function onKey(e) {
-      if (e.key === 'Escape' && !form) setMenuOpen(false)
+      if (e.key === 'Escape' && !form && !importing) closePanel()
     }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
@@ -163,9 +167,11 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
     setDraft('')
     setAttachment(null)
     setThinking(true)
+    setSlow(false)
+    const slowTimer = setTimeout(() => setSlow(true), SLOW_MS)
     try {
       const imp = recentImport()
-      const res = await api.askSam(schoolId, {
+      const res = await withTimeout(api.askSam(schoolId, {
         // The whole thread (the server keeps the latest word for word and a
         // short record of the rest).
         messages: history
@@ -186,7 +192,8 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
             minutes_ago: Math.round((Date.now() - imp.at) / 60000),
           },
         }),
-      })
+      }), TIMEOUT_MS)
+      setFailures(0)
       setMessages((prev) => [
         ...prev,
         {
@@ -202,20 +209,36 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
         },
       ])
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          error: true,
-          // A bare status ("500") means the server had nothing to say; say it plainly.
-          content: err.message && !/^\d{3}\s*$/.test(err.message.trim())
-            ? err.message.replace(/^\d{3}\s+/, '')
-            : "Sam couldn't answer just now. Try again in a minute, or send this to the support team.",
-        },
-      ])
+      setFailures((n) => n + 1)
+      setMessages((prev) => [...prev, { role: 'assistant', error: true, content: friendlyError(err), retry: question }])
     } finally {
+      clearTimeout(slowTimer)
       setThinking(false)
+      setSlow(false)
     }
+  }
+
+  // Ask the last question again, after a failed answer.
+  function retry(i, question) {
+    setMessages((prev) => prev.filter((_, j) => j !== i && j !== i - 1))
+    setTimeout(() => askRef.current?.(question), 0)
+  }
+
+  function sendFeedback(i, fb) {
+    const m = messages[i]
+    const question = [...messages.slice(0, i)].reverse().find((x) => x.role === 'user')?.content || ''
+    setMessages((prev) => prev.map((x, j) => (j === i ? { ...x, feedback: fb } : x)))
+    if (!fb.sent) return
+    api.samFeedback(schoolId, {
+      helpful: fb.helpful, reason: fb.reason || null, comment: fb.comment || null,
+      question: question.slice(0, 2000), reply: (m?.content || '').slice(0, 4000), screen: screen || null,
+    }).catch(() => {}) // feedback never gets in the way
+  }
+
+  function closePanel() {
+    setMenuOpen(false)
+    // Back to where they were.
+    setTimeout(() => launcherRef.current?.focus(), 0)
   }
 
   askRef.current = ask
@@ -311,7 +334,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
               transition={{ duration: 0.15, ease: 'easeOut' }}
               role="dialog"
               aria-label={canAsk ? 'Ask Sam' : 'Help'}
-              className={`flex w-[min(23rem,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl ${canAsk ? 'h-[min(34rem,calc(100vh-7rem))]' : ''}`}
+              className={`flex w-[min(23rem,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl max-sm:fixed max-sm:inset-x-2 max-sm:bottom-20 max-sm:top-3 max-sm:w-auto ${canAsk ? 'h-[min(34rem,calc(100dvh-7rem))] max-sm:h-auto' : ''} ${bigText ? 'sam-big' : ''}`}
             >
               <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3">
                 <span aria-hidden="true" className="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-neutral-900 text-sm font-semibold text-white">
@@ -323,6 +346,19 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                     {canAsk ? 'Ask anything about using Rivelle' : 'We usually reply within one working day.'}
                   </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBigText((v) => !v)
+                    savePref('rivelle:sam:big-text', !bigText)
+                  }}
+                  aria-pressed={bigText}
+                  aria-label={bigText ? 'Smaller text' : 'Larger text'}
+                  title={bigText ? 'Smaller text' : 'Larger text'}
+                  className="rounded-md px-1.5 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
+                >
+                  A{bigText ? '−' : '+'}
+                </button>
                 {canAsk && (
                   <button
                     type="button"
@@ -367,7 +403,16 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
               )}
               {canAsk && !notesOpen && (
                 <>
-                  <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3" aria-live="polite">
+                  <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3" role="log" aria-live="polite" aria-label="Conversation with Sam">
+                    {failures >= 2 && (
+                      <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 text-xs text-slate-700" role="note">
+                        <p className="font-medium text-slate-900">Sam is having trouble right now.</p>
+                        <p className="mt-0.5">You can keep working in the app as usual, or tell the support team and they’ll help.</p>
+                        <button type="button" onClick={() => sendToSupport(null)} className="mt-2 rounded-md border border-slate-300 bg-white px-2.5 py-1 font-medium hover:bg-slate-100">
+                          Contact support
+                        </button>
+                      </div>
+                    )}
                     {messages.length === 0 && (
                       <div>
                         <p className="text-sm text-slate-700">
@@ -383,6 +428,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                                 {nextStep.steps.map((st) => (
                                   <li key={st.title} className={st.done ? 'text-slate-400 line-through' : 'text-slate-700'}>
                                     <span aria-hidden="true">{st.done ? '✓ ' : '○ '}</span>
+                                    <span className="sr-only">{st.done ? 'Done: ' : 'Not done yet: '}</span>
                                     {st.title}
                                   </li>
                                 ))}
@@ -429,13 +475,31 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                                 : 'whitespace-pre-wrap text-sm leading-relaxed text-slate-800'
                           }
                         >
+                          <span className="sr-only">{m.role === 'user' ? 'You said: ' : m.error ? 'Problem: ' : 'Sam: '}</span>
+                          {m.error && <span aria-hidden="true" className="mr-1 font-semibold">!</span>}
                           {m.role === 'assistant' && !m.error ? m.content.replace(/\*\*(.+?)\*\*/g, '$1') : m.content}
                         </div>
+                        {m.error && (
+                          <ManualRoute
+                            onRetry={m.retry && i === messages.length - 1 ? () => retry(i, m.retry) : null}
+                            step={nextStep?.next}
+                            onNavigate={
+                              onNavigate
+                                ? (tab, sub) => {
+                                    onNavigate(tab, sub)
+                                    setMenuOpen(false)
+                                  }
+                                : null
+                            }
+                          />
+                        )}
                         {m.role === 'assistant' && !m.error && (
                           <MessageExtras
                             m={m}
                             canEdit={canEdit}
                             onForget={forgetNote}
+                            onFeedback={(fb) => sendFeedback(i, fb)}
+                            onSimpler={i === messages.length - 1 && !thinking ? () => ask('Please explain that more simply, one step at a time.') : null}
                             onOpenRef={
                               onOpenRef
                                 ? (ref) => {
@@ -455,6 +519,14 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                             onCheck={() => setCard(i, ai, { state: 'checking' })}
                             onBack={() => setCard(i, ai, { state: 'pending' })}
                             onUndo={() => undoCard(i, ai, card)}
+                            onManual={
+                              onNavigate
+                                ? (tab, sub) => {
+                                    onNavigate(tab, sub || undefined)
+                                    setMenuOpen(false)
+                                  }
+                                : null
+                            }
                             onShow={
                               onNavigate && card.result?.navigate
                                 ? () => {
@@ -508,8 +580,8 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                       </div>
                     ))}
                     {thinking && (
-                      <p className="text-sm text-slate-400" role="status">
-                        Sam is thinking…
+                      <p className="text-sm text-slate-500" role="status">
+                        {slow ? 'Still working… this can take a little longer on a slow connection.' : 'Sam is thinking…'}
                       </p>
                     )}
                     <div ref={endRef} />
@@ -640,7 +712,8 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
         </AnimatePresence>
 
         <button
-          onClick={() => setMenuOpen((v) => !v)}
+          ref={launcherRef}
+          onClick={() => (menuOpen ? closePanel() : setMenuOpen(true))}
           aria-expanded={menuOpen}
           aria-label={menuOpen ? 'Close help' : canAsk ? 'Ask Sam' : 'Open help menu'}
           className="flex h-12 items-center gap-2 rounded-full bg-neutral-900 pl-4 pr-5 text-sm font-medium text-white shadow-lg shadow-black/20 transition-transform hover:scale-[1.03] hover:bg-neutral-800 active:scale-95"
@@ -673,11 +746,154 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   )
 }
 
+const SLOW_MS = 8000
+const TIMEOUT_MS = 60000
+
+function withTimeout(promise, ms) {
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const e = new Error('timeout')
+      e.timeout = true
+      reject(e)
+    }, ms)
+  })
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
+
+// What went wrong, in words someone can act on.
+export function friendlyError(err) {
+  if (err?.timeout) {
+    return 'This took too long, maybe because the internet is slow right now. Try again, or do it yourself in the app.'
+  }
+  if (err instanceof TypeError || /failed to fetch|network/i.test(err?.message || '')) {
+    return 'Couldn’t reach Rivelle. Check your internet connection, then try again.'
+  }
+  if (err?.status === 429) {
+    return 'You’ve asked Sam a lot in a short time. Please wait a few minutes and try again. You can keep working in the app meanwhile.'
+  }
+  const text = (err?.message || '').replace(/^\d{3}\s+/, '').trim()
+  if (err?.status === 402 && text) return text
+  if (!text || /^\d{3}$/.test(text)) {
+    return 'Sam couldn’t answer just now. Try again in a minute, or do it yourself in the app.'
+  }
+  return text
+}
+
+function loadPref(key) {
+  try {
+    return window.localStorage.getItem(key) === '1'
+  } catch {
+    return false
+  }
+}
+
+function savePref(key, on) {
+  try {
+    window.localStorage.setItem(key, on ? '1' : '0')
+  } catch {
+    // Not saved: fine for this visit.
+  }
+}
+
+// After a failed answer: try again, or do it without Sam.
+function ManualRoute({ onRetry, step, onNavigate }) {
+  return (
+    <div className="mt-2 rounded-md border border-slate-200 bg-white p-2.5 text-xs text-slate-700" data-testid="sam-manual">
+      <p className="font-medium text-slate-900">What you can do</p>
+      <div className="mt-1.5 flex flex-wrap gap-2">
+        {onRetry && (
+          <button type="button" onClick={onRetry} className="rounded-md bg-neutral-900 px-2.5 py-1 font-medium text-white hover:bg-neutral-700">
+            Try again
+          </button>
+        )}
+        {step?.tab && onNavigate && (
+          <button type="button" onClick={() => onNavigate(step.tab, step.subView || undefined)} className="rounded-md border border-slate-300 px-2.5 py-1 font-medium hover:bg-slate-50">
+            Do it myself: {step.title}
+          </button>
+        )}
+        <a href="/support" target="_blank" rel="noopener noreferrer" className="rounded-md border border-slate-300 px-2.5 py-1 font-medium hover:bg-slate-50">
+          Read the help guide
+        </a>
+      </div>
+    </div>
+  )
+}
+
+const FEEDBACK_REASONS = [
+  ['wrong', 'Wrong'],
+  ['unclear', 'Unclear'],
+  ['not_helpful', 'Didn’t help'],
+  ['other', 'Something else'],
+]
+
+// Was this answer helpful? Small, optional, never blocks anything.
+function Feedback({ fb, onChange, onSimpler }) {
+  const [comment, setComment] = useState('')
+  if (fb?.sent) {
+    return <p className="mt-1 text-xs text-slate-500" role="status">Thanks, this helps us make Sam better.</p>
+  }
+  if (fb && !fb.helpful) {
+    return (
+      <div className="mt-1.5 rounded-md bg-slate-50 p-2 text-xs" data-testid="sam-feedback-reasons">
+        <p className="text-slate-700">What was wrong? (optional)</p>
+        <div className="mt-1 flex flex-wrap gap-1.5" role="group" aria-label="What was wrong">
+          {FEEDBACK_REASONS.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={fb.reason === key}
+              onClick={() => onChange({ ...fb, reason: key })}
+              className={`rounded-full border px-2.5 py-0.5 ${fb.reason === key ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'}`}
+            >
+              {fb.reason === key ? '✓ ' : ''}
+              {label}
+            </button>
+          ))}
+        </div>
+        <label className="sr-only" htmlFor="sam-fb-comment">Anything to add</label>
+        <input
+          id="sam-fb-comment"
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          maxLength={1000}
+          placeholder="Anything to add (optional)"
+          className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs"
+        />
+        <div className="mt-1.5 flex gap-2">
+          <button type="button" onClick={() => onChange({ ...fb, comment, sent: true })} className="rounded-md bg-neutral-900 px-2.5 py-1 font-medium text-white hover:bg-neutral-700">
+            Send
+          </button>
+          <button type="button" onClick={() => onChange(null)} className="rounded-md px-2.5 py-1 text-slate-600 hover:bg-slate-100">
+            Never mind
+          </button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+      <span>Was this helpful?</span>
+      <button type="button" onClick={() => onChange({ helpful: true, sent: true })} className="rounded-md border border-slate-200 px-2 py-0.5 hover:bg-slate-100">
+        Yes
+      </button>
+      <button type="button" onClick={() => onChange({ helpful: false })} className="rounded-md border border-slate-200 px-2 py-0.5 hover:bg-slate-100">
+        No
+      </button>
+      {onSimpler && (
+        <button type="button" onClick={onSimpler} className="rounded-md border border-slate-200 px-2 py-0.5 hover:bg-slate-100">
+          Explain more simply
+        </button>
+      )}
+    </div>
+  )
+}
+
 // Under one of Sam's replies: notes it saved or forgot, links to what it
 // named, and where the answer came from.
 const REF_WORD = { section: 'Open', teacher: 'Open', subject: 'Open', rule: 'Open rule', version: 'Open' }
 
-function MessageExtras({ m, canEdit, onForget, onOpenRef }) {
+function MessageExtras({ m, canEdit, onForget, onOpenRef, onFeedback, onSimpler }) {
   const s = m.sources
   let from = null
   if (s) {
@@ -715,7 +931,8 @@ function MessageExtras({ m, canEdit, onForget, onOpenRef }) {
           ))}
         </div>
       )}
-      {from && <p className="mt-1 text-[11px] text-slate-400" data-testid="sam-source">{from}</p>}
+      {from && <p className="mt-1 text-xs text-slate-500" data-testid="sam-source">{from}</p>}
+      <Feedback fb={m.feedback} onChange={onFeedback} onSimpler={onSimpler} />
     </>
   )
 }
@@ -776,7 +993,29 @@ function withCardNotes(m) {
   return `${m.content}\n${notes.join('\n')}`
 }
 
-function ActionCard({ card, onConfirm, onCancel, onUndo, onShow, onCheck, onBack }) {
+// Where each kind of change is done by hand, for when Sam's way fails.
+const MANUAL = {
+  add_sections: ['entry', 'plan', 'Add sections in the left sidebar'],
+  set_week: ['entry', 'setup', 'Open Setup'],
+  add_subjects: ['entry', 'subjects', 'Open Subjects'],
+  change_subject: ['entry', 'subjects', 'Open Subjects'],
+  add_teachers: ['entry', 'teachers', 'Open Teachers'],
+  change_teacher: ['entry', 'teachers', 'Open Teachers'],
+  teacher_unavailable: ['entry', 'teachers', 'Open Teachers'],
+  plan_rows: ['entry', 'plan', 'Open Class plans'],
+  copy_plan: ['entry', 'plan', 'Open Class plans'],
+  add_rules: ['constraints', null, 'Open Constraints'],
+  delete_rules: ['constraints', null, 'Open Constraints'],
+  generate: ['timetable', null, 'Open Timetable'],
+  update_timetable: ['timetable', null, 'Open Timetable'],
+  move_lesson: ['timetable', null, 'Open Timetable'],
+  lock_lessons: ['timetable', null, 'Open Timetable'],
+  cover: ['timetable', null, 'Open Timetable, then Substitutions'],
+  send_cover: ['timetable', null, 'Open Timetable, then Substitutions'],
+  invite: ['settings', null, 'Open Settings, then Team'],
+}
+
+function ActionCard({ card, onConfirm, onCancel, onUndo, onShow, onCheck, onBack, onManual }) {
   const { state, result } = card
   const changes = card.changes || []
   return (
@@ -798,13 +1037,30 @@ function ActionCard({ card, onConfirm, onCancel, onUndo, onShow, onCheck, onBack
         {changes.length > 8 && <li>and {changes.length - 8 + (card.more || 0)} more</li>}
       </ul>
       {card.warnings?.length > 0 && state !== 'done' && state !== 'undone' && (
-        <ul className="mt-2 space-y-0.5 rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
+        <ul className="mt-2 space-y-0.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900" aria-label="Please check">
+          <li className="font-semibold">Please check:</li>
           {card.warnings.map((w, k) => (
             <li key={k}>{w}</li>
           ))}
         </ul>
       )}
-      {card.error && <p className="mt-2 text-xs text-red-600">{card.error}</p>}
+      {card.error && (
+        <div className="mt-2 text-xs">
+          <p className="text-red-700">
+            <span className="font-semibold">Couldn’t do it: </span>
+            {card.error}
+          </p>
+          {onManual && MANUAL[card.kind] && (
+            <button
+              type="button"
+              onClick={() => onManual(MANUAL[card.kind][0], MANUAL[card.kind][1])}
+              className="mt-1.5 rounded-md border border-slate-300 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Do it in the app instead: {MANUAL[card.kind][2]}
+            </button>
+          )}
+        </div>
+      )}
 
       {state === 'checking' && (
         <div className="mt-2.5 rounded-md bg-slate-50 p-2.5 text-xs">

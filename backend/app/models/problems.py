@@ -13,7 +13,7 @@ from sqlalchemy import JSON, Column, DateTime, ForeignKey, Integer, String, Text
 
 from app.core.database import Base
 
-KINDS = ("generation_failed", "move_blocked", "setup_error", "support_request")
+KINDS = ("generation_failed", "move_blocked", "setup_error", "support_request", "sam_feedback")
 STATUSES = ("open", "fixed", "wont_fix", "school_setup")
 
 

@@ -13,6 +13,7 @@ export const PROBLEM_KINDS = {
   move_blocked: 'Move blocked',
   setup_error: 'Setup problem',
   support_request: 'Sent to support',
+  sam_feedback: 'Sam answer flagged',
 }
 
 const STATUSES = [

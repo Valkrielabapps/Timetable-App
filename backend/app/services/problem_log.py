@@ -4,6 +4,7 @@
   move_blocked       a drag or a fix that couldn't be made, and why
   setup_error        a setup-check problem certain to stop generation
   support_request    the school pressed "Send to Rivelle support"
+  sam_feedback       an answer from Sam marked as wrong, unclear or unhelpful
 
 Failed generations and support requests carry a snapshot of the school's
 whole setup at that moment (see snapshot below), so a problem can be

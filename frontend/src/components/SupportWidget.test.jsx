@@ -2,9 +2,9 @@ import React from 'react'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn(), samConfirm: vi.fn(), samUndo: vi.fn(), samNext: vi.fn(() => Promise.resolve(null)), bulkImportPreview: vi.fn(), samNotes: vi.fn(), samForgetNote: vi.fn(), bulkImportTemplateUrl: vi.fn(() => '#') } }))
+vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn(), samConfirm: vi.fn(), samUndo: vi.fn(), samNext: vi.fn(() => Promise.resolve(null)), bulkImportPreview: vi.fn(), samNotes: vi.fn(), samForgetNote: vi.fn(), samFeedback: vi.fn(() => Promise.resolve(null)), bulkImportTemplateUrl: vi.fn(() => '#') } }))
 import { api } from '../api'
-import SupportWidget from './SupportWidget'
+import SupportWidget, { friendlyError } from './SupportWidget'
 import { act } from 'react'
 import { askSam, reportImport, _resetSamBus } from '../lib/samBus'
 
@@ -360,5 +360,91 @@ describe('SupportWidget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
     const list = await screen.findByRole('list', { name: 'Setup steps' })
     expect(within(list).getByText('Add your classes and sections').closest('li')).toHaveClass('line-through')
+  })
+
+  it('turns failures into words people can act on', () => {
+    expect(friendlyError(new TypeError('Failed to fetch'))).toMatch(/Check your internet connection/)
+    expect(friendlyError(Object.assign(new Error('timeout'), { timeout: true }))).toMatch(/internet is slow/)
+    expect(friendlyError(Object.assign(new Error('429 Too many attempts'), { status: 429 }))).toMatch(/wait a few minutes/)
+    expect(friendlyError(new Error('500'))).toMatch(/do it yourself in the app/)
+    expect(friendlyError(new Error('503 Sam isn’t available right now.'))).toBe('Sam isn’t available right now.')
+  })
+
+  it('after a failure offers to try again, to do it yourself, and support after two in a row', async () => {
+    api.samNext.mockResolvedValue({ stage: 'setting_up', done: 1, total: 6, next: { title: 'Add your teachers', why: '', tab: 'entry', subView: 'teachers' }, steps: [] })
+    const fail = () => {
+      const p = Promise.reject(new TypeError('Failed to fetch'))
+      p.catch(() => {})
+      return p
+    }
+    api.askSam.mockImplementationOnce(fail).mockImplementationOnce(fail).mockResolvedValueOnce({ reply: 'Back now.', ticket: null, actions: [] })
+    const onNavigate = vi.fn()
+    render(<SupportWidget schoolId={3} onNavigate={onNavigate} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'how do I add teachers' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    const route = await screen.findByTestId('sam-manual')
+    expect(screen.getByText(/Check your internet connection/)).toBeInTheDocument()
+    expect(within(route).getByRole('button', { name: 'Do it myself: Add your teachers' })).toBeInTheDocument()
+    fireEvent.click(within(route).getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Sam is having trouble right now.')).toBeInTheDocument()
+    fireEvent.click(within(await screen.findByTestId('sam-manual')).getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Back now.')).toBeInTheDocument()
+    expect(screen.queryByText('Sam is having trouble right now.')).not.toBeInTheDocument()
+    expect(api.askSam.mock.calls.at(-1)[1].messages.filter((m) => m.role === 'user')).toEqual([{ role: 'user', content: 'how do I add teachers' }])
+  })
+
+  it('takes feedback on an answer without getting in the way', async () => {
+    api.askSam.mockResolvedValueOnce({ reply: 'Go to Teachers.', ticket: null, actions: [] })
+    render(<SupportWidget schoolId={3} screen="teachers" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'where are teachers' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByText('Go to Teachers.')
+    fireEvent.click(screen.getByRole('button', { name: 'No' }))
+    const reasons = screen.getByTestId('sam-feedback-reasons')
+    fireEvent.click(within(reasons).getByRole('button', { name: 'Unclear' }))
+    expect(within(reasons).getByRole('button', { name: '✓ Unclear' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.change(screen.getByPlaceholderText('Anything to add (optional)'), { target: { value: 'too short' } })
+    fireEvent.click(within(reasons).getByRole('button', { name: 'Send' }))
+    expect(screen.getByText('Thanks, this helps us make Sam better.')).toBeInTheDocument()
+    expect(api.samFeedback).toHaveBeenCalledWith(3, { helpful: false, reason: 'unclear', comment: 'too short', question: 'where are teachers', reply: 'Go to Teachers.', screen: 'teachers' })
+    // The chat carries on as normal.
+    expect(screen.getByLabelText('Your question')).toBeEnabled()
+  })
+
+  it('can explain more simply, make the text bigger, and goes back to the button on Escape', async () => {
+    api.askSam.mockResolvedValueOnce({ reply: 'Use the elective block.', ticket: null, actions: [] })
+    render(<SupportWidget schoolId={3} />)
+    const launcher = screen.getByRole('button', { name: 'Ask Sam' })
+    fireEvent.click(launcher)
+    fireEvent.click(screen.getByRole('button', { name: 'Larger text' }))
+    expect(screen.getByRole('dialog', { name: 'Ask Sam' })).toHaveClass('sam-big')
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'languages?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByText('Use the elective block.')
+    api.askSam.mockResolvedValueOnce({ reply: 'Simpler now.', ticket: null, actions: [] })
+    fireEvent.click(screen.getByRole('button', { name: 'Explain more simply' }))
+    expect(await screen.findByText('Simpler now.')).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Ask Sam' })))
+  })
+
+  it('offers the manual way when a confirmed change fails', async () => {
+    api.askSam.mockResolvedValueOnce({ reply: 'Check it.', ticket: null, actions: [{ token: 't', kind: 'add_teachers', title: 'Add 1 teacher', changes: ['Add Ravi'], warnings: [] }] })
+    api.samConfirm.mockImplementationOnce(() => {
+      const p = Promise.reject(new Error('400 That teacher already exists.'))
+      p.catch(() => {})
+      return p
+    })
+    const onNavigate = vi.fn()
+    render(<SupportWidget schoolId={3} onNavigate={onNavigate} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'add ravi' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByTestId('sam-action')
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Do it in the app instead: Open Teachers' }))
+    expect(onNavigate).toHaveBeenCalledWith('entry', 'teachers')
   })
 })

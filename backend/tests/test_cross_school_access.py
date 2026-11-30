@@ -308,6 +308,7 @@ def crossed_links():
 VIEWER_MAY = {
     ("POST", "/api/schools"),  # starting a school of their own
     ("POST", "/api/schools/{school_id}/support-snapshot"),  # asking support for help; changes nothing
+    ("POST", "/api/schools/{school_id}/sam/feedback"),  # rating one of Sam's answers; changes nothing
 }
 
 
