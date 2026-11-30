@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn(), samConfirm: vi.fn(), samUndo: vi.fn(), samNext: vi.fn(() => Promise.resolve(null)), bulkImportPreview: vi.fn(), samNotes: vi.fn(), samForgetNote: vi.fn(), samFeedback: vi.fn(() => Promise.resolve(null)), bulkImportTemplateUrl: vi.fn(() => '#') } }))
 import { api } from '../api'
-import SupportWidget, { friendlyError } from './SupportWidget'
+import SupportWidget from './SupportWidget'
+import { friendlyError } from '../lib/samErrors'
 import { act } from 'react'
 import { askSam, reportImport, _resetSamBus } from '../lib/samBus'
 
@@ -446,5 +447,42 @@ describe('SupportWidget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Do it in the app instead: Open Teachers' }))
     expect(onNavigate).toHaveBeenCalledWith('entry', 'teachers')
+  })
+
+  it('on a wide screen opens beside the page, stays open when going somewhere, and closes with its own button', async () => {
+    const real = window.matchMedia
+    window.matchMedia = (q) => ({ matches: q.includes('1024px'), addEventListener() {}, removeEventListener() {} })
+    try {
+      api.samNext.mockResolvedValueOnce({ stage: 'setting_up', done: 3, total: 6, next: { title: 'Add your teachers', why: '', tab: 'entry', subView: 'teachers' }, steps: [] })
+      const onDockChange = vi.fn()
+      const onNavigate = vi.fn()
+      render(<SupportWidget schoolId={3} screen="teachers" onDockChange={onDockChange} onNavigate={onNavigate} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+      const panel = screen.getByRole('complementary', { name: 'Ask Sam' })
+      expect(panel).toHaveAttribute('data-docked', 'true')
+      expect(onDockChange).toHaveBeenLastCalledWith(true)
+      // Page prompts for this screen.
+      expect(screen.getByRole('button', { name: 'What can I do on this page?' })).toBeInTheDocument()
+      // Clicking on the page doesn't close it; going somewhere doesn't either.
+      fireEvent.mouseDown(document.body)
+      fireEvent.click(await screen.findByRole('button', { name: 'Take me there' }))
+      expect(onNavigate).toHaveBeenCalledWith('entry', 'teachers')
+      expect(screen.getByRole('complementary', { name: 'Ask Sam' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Close Sam' }))
+      await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Ask Sam' })).not.toBeInTheDocument())
+      expect(onDockChange).toHaveBeenLastCalledWith(false)
+    } finally {
+      window.matchMedia = real
+    }
+  })
+
+  it('keeps an unsent message when closed and opened again', async () => {
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'half typed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Close Sam' }))
+    await waitFor(() => expect(screen.queryByLabelText('Your question')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    expect(screen.getByLabelText('Your question')).toHaveValue('half typed')
   })
 })

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { askSam } from '../lib/samBus'
 import SendToSupport from './SendToSupport'
 
 /**
@@ -53,6 +54,15 @@ export default function SetupCheckPanel({ check, loading, onFix, readOnly = fals
               />
               <span className={issue.severity === 'error' ? 'text-red-900' : 'text-amber-900'}>{issue.message}</span>
             </span>
+            <span className="flex flex-none gap-1.5">
+            <button
+              type="button"
+              onClick={() => askSam(`Explain this setup issue and how to fix it: "${issue.message}"`)}
+              className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              aria-label={`Ask Sam about: ${issue.message}`}
+            >
+              Ask Sam
+            </button>
             {issue.fix && onFix && (
               <button
                 type="button"
@@ -63,6 +73,7 @@ export default function SetupCheckPanel({ check, loading, onFix, readOnly = fals
                 {readOnly ? 'Show' : 'Fix'}
               </button>
             )}
+            </span>
           </li>
         ))}
       </ul>

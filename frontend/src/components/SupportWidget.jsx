@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { api } from '../api'
 import { onAskSam, onImport, recentImport } from '../lib/samBus'
+import { friendlyError } from '../lib/samErrors'
 import BulkImportPanel from './BulkImportPanel'
 import ClassPlanImport from './ClassPlanImport'
 
@@ -70,7 +71,7 @@ function transcript(messages) {
     .join('\n\n')
 }
 
-export default function SupportWidget({ schoolId, screen, onNavigate, onDataChanged, onOpenRef, canEdit = true }) {
+export default function SupportWidget({ schoolId, screen, onNavigate, onDataChanged, onOpenRef, onDockChange, canEdit = true }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [form, setForm] = useState(null) // null | { category, subject, message }
   // { role, content, ticket?, error?, actions?, choices? } - kept per school
@@ -82,6 +83,11 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   const [failures, setFailures] = useState(0) // answers in a row that failed
   const [bigText, setBigText] = useState(() => loadPref('rivelle:sam:big-text'))
   const launcherRef = useRef(null)
+  const logRef = useRef(null)
+  const savedScroll = useRef(null)
+  // On a wide screen Sam opens as a side panel next to the page, so the
+  // page stays usable; on narrower screens it floats over it.
+  const wide = useMediaQuery('(min-width: 1024px)')
   const [nextStep, setNextStep] = useState(null)
   const [attachment, setAttachment] = useState(null) // a File for the next message
   const [importing, setImporting] = useState(null) // { kind, file } in the upload window
@@ -94,6 +100,24 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   const endRef = useRef(null)
   const inputRef = useRef(null)
   const canAsk = schoolId != null
+  const docked = wide && canAsk
+
+  useEffect(() => {
+    onDockChange?.(docked && menuOpen)
+  }, [docked, menuOpen, onDockChange])
+
+  // Back to the same place in the conversation when it's opened again.
+  useLayoutEffect(() => {
+    const el = logRef.current
+    if (!menuOpen || !el) return
+    el.scrollTop = savedScroll.current ?? el.scrollHeight
+  }, [menuOpen, notesOpen])
+
+  // Going somewhere from the chat: a side panel stays open beside the page;
+  // a floating one gets out of the way.
+  function closeIfFloating() {
+    if (!docked) setMenuOpen(false)
+  }
 
   // Another school picked: its own conversation.
   const chatSchool = useRef(schoolId)
@@ -110,6 +134,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
     if (!menuOpen) return undefined
     function onDown(e) {
       if (form) return
+      if (docked) return
       if (menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false)
     }
     function onKey(e) {
@@ -121,7 +146,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [menuOpen, form])
+  }, [menuOpen, form, docked, importing])
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: 'end' })
@@ -236,6 +261,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   }
 
   function closePanel() {
+    savedScroll.current = logRef.current?.scrollTop ?? null
     setMenuOpen(false)
     // Back to where they were.
     setTimeout(() => launcherRef.current?.focus(), 0)
@@ -317,14 +343,19 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   const importTrouble = lastImport && (!lastImport.ok || lastImport.notes?.length > 0) && recentImport()
   const suggestions = [
     ...(importTrouble ? [lastImport.ok ? 'Is there anything wrong with the file I just uploaded?' : "Why didn't my file upload work?"] : []),
+    ...(nextStep?.next?.title === 'Fix a problem before generating' ? ['Explain this setup issue'] : []),
+    ...(screen && screen !== 'dashboard' ? ['What can I do on this page?'] : []),
     'What should I do next?',
     ...(SUGGESTIONS[screen] || DEFAULT_SUGGESTIONS),
-  ].slice(0, 4)
+  ].slice(0, 5)
   const step = nextStep?.next
 
   return (
     <>
-      <div ref={menuRef} className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3">
+      <div
+        ref={menuRef}
+        className={docked && menuOpen ? 'fixed inset-y-0 right-0 z-40 flex w-[380px]' : 'fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3'}
+      >
         <AnimatePresence>
           {menuOpen && (
             <motion.div
@@ -332,9 +363,14 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.98 }}
               transition={{ duration: 0.15, ease: 'easeOut' }}
-              role="dialog"
+              role={docked ? 'complementary' : 'dialog'}
               aria-label={canAsk ? 'Ask Sam' : 'Help'}
-              className={`flex w-[min(23rem,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl max-sm:fixed max-sm:inset-x-2 max-sm:bottom-20 max-sm:top-3 max-sm:w-auto ${canAsk ? 'h-[min(34rem,calc(100dvh-7rem))] max-sm:h-auto' : ''} ${bigText ? 'sam-big' : ''}`}
+              data-docked={docked ? 'true' : undefined}
+              className={`flex flex-col overflow-hidden bg-white ${
+                docked
+                  ? 'h-full w-full border-l border-slate-200'
+                  : `w-[min(23rem,calc(100vw-2.5rem))] rounded-xl border border-slate-200 shadow-xl max-sm:fixed max-sm:inset-x-2 max-sm:bottom-20 max-sm:top-3 max-sm:w-auto ${canAsk ? 'h-[min(34rem,calc(100dvh-7rem))] max-sm:h-auto' : ''}`
+              } ${bigText ? 'sam-big' : ''}`}
             >
               <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3">
                 <span aria-hidden="true" className="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-neutral-900 text-sm font-semibold text-white">
@@ -378,6 +414,17 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                     New chat
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={closePanel}
+                  aria-label="Close Sam"
+                  title="Close (Esc)"
+                  className="rounded-md px-1.5 py-1 text-slate-500 hover:bg-slate-100"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                    <path d="M18 6 6 18M6 6l12 12" />
+                  </svg>
+                </button>
               </div>
 
               {canAsk && notesOpen && (
@@ -403,7 +450,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
               )}
               {canAsk && !notesOpen && (
                 <>
-                  <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3" role="log" aria-live="polite" aria-label="Conversation with Sam">
+                  <div ref={logRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-3" role="log" aria-live="polite" aria-label="Conversation with Sam">
                     {failures >= 2 && (
                       <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 text-xs text-slate-700" role="note">
                         <p className="font-medium text-slate-900">Sam is having trouble right now.</p>
@@ -441,7 +488,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                                 type="button"
                                 onClick={() => {
                                   onNavigate(step.tab, step.subView || undefined)
-                                  setMenuOpen(false)
+                                  closeIfFloating()
                                 }}
                                 className="mt-2 rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-700"
                               >
@@ -487,7 +534,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                               onNavigate
                                 ? (tab, sub) => {
                                     onNavigate(tab, sub)
-                                    setMenuOpen(false)
+                                    closeIfFloating()
                                   }
                                 : null
                             }
@@ -504,7 +551,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                               onOpenRef
                                 ? (ref) => {
                                     onOpenRef(ref)
-                                    setMenuOpen(false)
+                                    closeIfFloating()
                                   }
                                 : null
                             }
@@ -523,7 +570,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                               onNavigate
                                 ? (tab, sub) => {
                                     onNavigate(tab, sub || undefined)
-                                    setMenuOpen(false)
+                                    closeIfFloating()
                                   }
                                 : null
                             }
@@ -531,7 +578,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                               onNavigate && card.result?.navigate
                                 ? () => {
                                     onNavigate(card.result.navigate.tab, card.result.navigate.subView || undefined)
-                                    setMenuOpen(false)
+                                    closeIfFloating()
                                   }
                                 : null
                             }
@@ -713,6 +760,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
 
         <button
           ref={launcherRef}
+          hidden={docked && menuOpen}
           onClick={() => (menuOpen ? closePanel() : setMenuOpen(true))}
           aria-expanded={menuOpen}
           aria-label={menuOpen ? 'Close help' : canAsk ? 'Ask Sam' : 'Open help menu'}
@@ -746,6 +794,19 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   )
 }
 
+function useMediaQuery(query) {
+  const get = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(query).matches
+  const [matches, setMatches] = useState(get)
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined
+    const mq = window.matchMedia(query)
+    const on = () => setMatches(mq.matches)
+    mq.addEventListener?.('change', on)
+    return () => mq.removeEventListener?.('change', on)
+  }, [query])
+  return matches
+}
+
 const SLOW_MS = 8000
 const TIMEOUT_MS = 60000
 
@@ -759,25 +820,6 @@ function withTimeout(promise, ms) {
     }, ms)
   })
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
-}
-
-// What went wrong, in words someone can act on.
-export function friendlyError(err) {
-  if (err?.timeout) {
-    return 'This took too long, maybe because the internet is slow right now. Try again, or do it yourself in the app.'
-  }
-  if (err instanceof TypeError || /failed to fetch|network/i.test(err?.message || '')) {
-    return 'Couldn’t reach Rivelle. Check your internet connection, then try again.'
-  }
-  if (err?.status === 429) {
-    return 'You’ve asked Sam a lot in a short time. Please wait a few minutes and try again. You can keep working in the app meanwhile.'
-  }
-  const text = (err?.message || '').replace(/^\d{3}\s+/, '').trim()
-  if (err?.status === 402 && text) return text
-  if (!text || /^\d{3}$/.test(text)) {
-    return 'Sam couldn’t answer just now. Try again in a minute, or do it yourself in the app.'
-  }
-  return text
 }
 
 function loadPref(key) {

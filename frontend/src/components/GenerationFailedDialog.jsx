@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import SendToSupport from './SendToSupport'
+import { askSam } from '../lib/samBus'
 
 /**
  * Why the last generation found no timetable, as a dialog rather than a
@@ -102,7 +103,16 @@ export default function GenerationFailedDialog({ open, explanation, message, onC
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-7 py-4">
+            <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-7 py-4">
+              <button
+                onClick={() => {
+                  onClose()
+                  askSam('Why couldn’t my timetable be made, and what is the smallest change that would fix it?')
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Ask Sam why
+              </button>
               {onOpenConstraints && (
                 <button
                   onClick={() => {
