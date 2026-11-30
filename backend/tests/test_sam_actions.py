@@ -199,7 +199,7 @@ def test_add_rules_reads_then_saves(client, school, monkeypatch):
     monkeypatch.setattr(c_router, "interpret_constraint", lambda payload, db, user: c_router.ConstraintInterpretResponse(
         understood=True, sentence="Ravi is never free on Friday.", rule=rule, unknown_names=[], confident=True))
     p = _propose("propose_add_rules", school.sid, {"text": "Ravi is off on Friday"})
-    assert p["changes"] == ["Ravi is never free on Friday."]
+    assert p["changes"] == ["Ravi is never free on Friday. (must)"]
     saved = []
     monkeypatch.setattr(c_router, "confirm_constraint", lambda payload, db, user: saved.append(payload) or SimpleNamespace(id=1))
     _confirm(client, school, p)

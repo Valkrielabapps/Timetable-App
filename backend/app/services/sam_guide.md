@@ -83,6 +83,9 @@ Rivelle generates a timetable for every section, teacher and room.
 - If no timetable is possible, Rivelle explains which rules or teachers make
   it impossible. It may offer a compromise timetable that breaks the fewest
   preferences, which you can accept or fix.
+- A compromise timetable: some rules couldn't all hold, so the ones listed
+  on the banner were loosened. Review them on the Timetable screen: Accept
+  keeps it; or change a rule or plan and generate again.
 - Editing by hand: drag a lesson to another cell (refused if it would
   double-book a teacher or room; "Find a way" suggests a chain of moves),
   lock a lesson so it stays when regenerating, freeze a subject's times, or
@@ -95,6 +98,25 @@ Rivelle generates a timetable for every section, teacher and room.
   period. Cover can be emailed to the substitutes with calendar invites.
 - Export: Excel or PDF, one page per section in grade order and one per
   teacher. Paid plans can remove the Rivelle watermark.
+
+## Which file to upload, and where
+
+- Staff list (names, subjects, classes, workload): Teachers > Bulk import.
+  Excel, CSV, Word, PDF or a photo. A grid of ticks works too.
+- Subject list: Subjects > Bulk import. Same file types.
+- Allotment sheet (which class gets how many periods of what, and who
+  teaches it), or a list under each teacher ("VIII B - 10"): Class plans >
+  Fill in every class from a file. This fills every section's plan.
+- Last year's timetable: Setup > Start from last year's timetable. It reads
+  the week, sections, subjects, teachers, plans, blocks and fixed periods.
+  Add the staff list too so short names are matched to full names.
+- Rooms: Setup > Rooms > Bulk import (Excel or CSV, no preview).
+- A good order for a new school: last year's timetable if you have it;
+  otherwise staff list, then the allotment sheet. Or attach the file in
+  Sam's chat and Sam opens the right upload.
+- Every upload shows what it read before anything is saved: amber words
+  are guesses to check, and any question (e.g. two teachers with similar
+  names) is asked first.
 
 ## When an upload or import doesn't work
 

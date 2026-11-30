@@ -188,6 +188,7 @@ SOURCE_LABELS = {
     "list_rules": "Rules",
     "free_teachers": "Timetable",
     "whats_next": "Setup progress",
+    "find_gaps": "Missing data check",
 }
 
 

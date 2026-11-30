@@ -357,10 +357,13 @@ def _exec_move(db, school, user, data, back=False):
     from app.routers import timetables as tt_r
     from app.schemas.timetable import SlotMove
     src, dst = (data["dst"], data["src"]) if back else (data["src"], data["dst"])
-    tt_r.move_slot(data["tt"], SlotMove(class_group_id=data["cg"], from_period_id=src, to_period_id=dst), db, user)
+    out = tt_r.move_slot(data["tt"], SlotMove(class_group_id=data["cg"], from_period_id=src, to_period_id=dst), db, user)
+    broken = [v.description for v in (getattr(out, "violations", None) or [])][:3]
+    details = [f"The timetable now breaks: {b}" for b in broken]
     if back:
-        return _done("Undone: the lesson is back where it was.", [], None, {"tab": "timetable"})
-    return _done("Moved.", [], base.undo_token(school, user, "move_back", **data), {"tab": "timetable"})
+        return _done("Undone: the lesson is back where it was.", details, None, {"tab": "timetable"})
+    return _done("Moved." if not broken else "Moved, but a rule is now broken.", details,
+                 base.undo_token(school, user, "move_back", **data), {"tab": "timetable"})
 
 
 def propose_lock_lessons(db, school, user, role, args):

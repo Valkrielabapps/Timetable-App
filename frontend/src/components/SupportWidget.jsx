@@ -304,6 +304,24 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
     setMessages((prev) => [...prev, { role: 'system', content: text, tone, at: Date.now(), ...extra }])
   }
 
+  // After a change: where the school stands now, if that moved.
+  async function recheckProgress() {
+    try {
+      const before = nextStep
+      const now = await api.samNext(schoolId)
+      setNextStep(now)
+      if (!now?.next || (before && before.done === now.done && before.next?.title === now.next.title)) return
+      addSystem(
+        now.stage === 'has_timetable'
+          ? 'Setup is complete.'
+          : `Setup: ${now.done} of ${now.total} steps done. Next: ${now.next.title}.`,
+        'info',
+      )
+    } catch {
+      // Just a nicety.
+    }
+  }
+
   // A timetable being made from the chat: follow it until it's done.
   async function watchGeneration(watch) {
     addSystem(`Making ${watch.label}… this usually takes under a minute.`, 'progress', { watch: watch.timetable_id })
@@ -317,9 +335,15 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
       }
       if (tt?.status && tt.status !== 'generating') {
         const ok = tt.status !== 'failed'
+        const loosened = ok && tt.compromise && !tt.compromise.accepted ? (tt.compromise.rules || []).length : 0
         setMessages((prev) => prev.map((m) => (m.watch === watch.timetable_id ? { ...m, tone: 'done', content: `Started making ${watch.label}.` } : m)))
-        addSystem(ok ? `${watch.label} is ready.` : `${watch.label} couldn’t be made.`, ok ? 'success' : 'error',
-          { generation: { ok, label: watch.label } })
+        addSystem(
+          !ok ? `${watch.label} couldn’t be made.`
+            : loosened ? `${watch.label} is ready, with compromises: ${loosened} rule${loosened === 1 ? '' : 's'} couldn’t all be kept. Review them on the Timetable screen.`
+              : `${watch.label} is ready.`,
+          !ok ? 'error' : loosened ? 'info' : 'success',
+          { generation: { ok, label: watch.label, compromise: loosened > 0 } },
+        )
         onDataChanged?.()
         return
       }
@@ -364,6 +388,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
       const res = await api.samConfirm(schoolId, card.token)
       setCard(mi, ai, { state: 'done', result: res })
       if (res?.watch?.timetable_id) watchGeneration(res.watch)
+      else recheckProgress()
       onDataChanged?.()
     } catch (err) {
       setCard(mi, ai, { state: 'pending', error: (err.message || "That couldn't be done.").replace(/^\d{3}\s+/, '') })
@@ -528,6 +553,13 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                         <p className="text-sm text-slate-700">
                           Hi, I'm Sam. Ask me how to do something, or what to do next.
                         </p>
+                        <ul className="mt-2 space-y-0.5 text-xs text-slate-600" aria-label="What Sam can do">
+                          <li>· Explain any screen, message or timetable word</li>
+                          <li>· Check your setup and say what’s missing</li>
+                          <li>· Help with uploads and read your files the right way</li>
+                          {canEdit && <li>· Make changes for you, after you check and Apply</li>}
+                          <li>· You can always do it yourself on the screens too</li>
+                        </ul>
                         {step && (
                           <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3" data-testid="sam-next-step">
                             <p className="text-xs font-medium text-slate-500">
@@ -585,6 +617,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                         m={m}
                         onOpen={onNavigate ? () => { onNavigate('timetable'); closeIfFloating() } : null}
                         onWhy={() => ask('Why couldn’t my timetable be made, and what is the smallest change that would fix it?')}
+                        onExplainCompromise={() => ask('Which rules were loosened in the new timetable, and what can I do about each?')}
                       />
                     ) : (
                       <div key={i} className={m.role === 'user' ? 'flex justify-end' : ''}>
@@ -1099,7 +1132,7 @@ function Answer({ text }) {
 }
 
 // A status line from the app, not from Sam: uploads, timetables being made.
-function SystemLine({ m, onOpen, onWhy }) {
+function SystemLine({ m, onOpen, onWhy, onExplainCompromise }) {
   const tone = {
     progress: 'border-slate-300 bg-white text-slate-700',
     success: 'border-emerald-300 bg-emerald-50 text-emerald-900',
@@ -1113,11 +1146,14 @@ function SystemLine({ m, onOpen, onWhy }) {
         <span aria-hidden="true" className="mr-1 font-semibold">{mark}</span>
         {m.tone === 'progress' && <span className="sam-spin mr-1 inline-block" aria-hidden="true" />}
         {m.content}
-        {m.generation?.ok && onOpen && (
+        {m.generation?.ok && onOpen && !m.generation.compromise && (
           <button type="button" onClick={onOpen} className="ml-2 font-medium underline">Open it</button>
         )}
         {m.generation && !m.generation.ok && (
           <button type="button" onClick={onWhy} className="ml-2 font-medium underline">Ask Sam why</button>
+        )}
+        {m.generation?.compromise && (
+          <button type="button" onClick={onExplainCompromise} className="ml-2 font-medium underline">What was loosened?</button>
         )}
       </div>
     </div>
@@ -1264,6 +1300,7 @@ const MANUAL = {
   copy_plan: ['entry', 'plan', 'Open Class plans'],
   add_rules: ['constraints', null, 'Open Constraints'],
   delete_rules: ['constraints', null, 'Open Constraints'],
+  rule_strength: ['constraints', null, 'Open Constraints'],
   generate: ['timetable', null, 'Open Timetable'],
   update_timetable: ['timetable', null, 'Open Timetable'],
   move_lesson: ['timetable', null, 'Open Timetable'],

@@ -583,4 +583,51 @@ describe('SupportWidget', () => {
     expect(screen.queryByTestId('sam-offline')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
   })
+
+  it('first visit says what Sam can do and that everything can be done by hand too', () => {
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    const list = screen.getByRole('list', { name: 'What Sam can do' })
+    expect(list).toHaveTextContent('Check your setup')
+    expect(list).toHaveTextContent('Make changes for you, after you check and Apply')
+    expect(list).toHaveTextContent('do it yourself on the screens')
+  })
+
+  it('a timetable made with compromises says so and offers to explain', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      api.getTimetable = vi.fn().mockResolvedValueOnce({ status: 'draft', compromise: { rules: [1, 2], accepted: false } })
+      api.askSam.mockResolvedValueOnce({ reply: 'Ready.', ticket: null, actions: [{ token: 't', kind: 'generate', title: 'Generate a timetable', changes: ['x'], warnings: [], undoable: false }] })
+      api.samConfirm.mockResolvedValueOnce({ message: 'Making Version 2 now.', details: [], undo_token: null, watch: { timetable_id: 4, label: 'Version 2' } })
+      render(<SupportWidget schoolId={3} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+      fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'generate' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await screen.findByTestId('sam-action')
+      fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(await screen.findByText(/Version 2 is ready, with compromises: 2 rules couldn’t all be kept/)).toBeInTheDocument()
+      api.askSam.mockResolvedValueOnce({ reply: 'Two rules were loosened.', ticket: null, actions: [] })
+      fireEvent.click(screen.getByRole('button', { name: 'What was loosened?' }))
+      expect(await screen.findByText('Two rules were loosened.')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('after a change, says where setup stands now', async () => {
+    api.samNext
+      .mockResolvedValueOnce({ stage: 'setting_up', done: 1, total: 6, next: { title: 'Set your school week', why: '', tab: 'entry', subView: 'setup' }, steps: [] })
+      .mockResolvedValueOnce({ stage: 'setting_up', done: 2, total: 6, next: { title: 'Add your subjects', why: '', tab: 'entry', subView: 'subjects' }, steps: [] })
+    api.askSam.mockResolvedValueOnce({ reply: 'Check it.', ticket: null, actions: [{ token: 't', kind: 'set_week', title: 'Set your school week', changes: ['Mon-Fri'], warnings: [], undoable: false }] })
+    api.samConfirm.mockResolvedValueOnce({ message: 'Your week is saved.', details: [], undo_token: null })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    await screen.findByTestId('sam-next-step')
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'mon to fri 8 periods' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByTestId('sam-action')
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(await screen.findByText('Setup: 2 of 6 steps done. Next: Add your subjects.')).toBeInTheDocument()
+  })
 })

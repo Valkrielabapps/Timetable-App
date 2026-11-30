@@ -147,3 +147,21 @@ the usage.
   existing upload, with its own preview and confirm.
 - The action log keeps the card's words with email addresses removed, not
   the data it touched.
+
+## The user journey, stage by stage
+
+How Sam supports a school from its first visit to everyday upkeep. In
+every stage the screens keep working on their own; Sam points to them,
+opens them, or acts through them.
+
+| Stage | What Sam does | Built on |
+| --- | --- | --- |
+| **A. First visit** | The empty panel says what Sam can do and that everything can be done on the screens too; suggested questions for the screen; the next-step card. Sam sees whether the school is new (`stage: new`) or has data, and asks what they want to do. | `next_steps`, page prompts |
+| **B. Setup assessment** | Every setup step, ticked or not, with why it matters and a Take me there button; Sam says what's done, what's missing and the one next step. | `next_steps` (`steps`, `matters`), `whats_next` |
+| **C. Import preparation** | Which file goes where and in what order (the guide's "Which file to upload"); attach a file and Sam opens the right upload with it. The upload shows what it read, amber guesses and its own questions, and saves only on Import. Its messages come back to the chat, and Sam explains them. | Smart imports, class-plan import, `open_file_import`, `reportImport` |
+| **D. Data completion** | `find_gaps` names the records: sections with no plan or more / fewer periods than the week, teachers with no subjects or in no plan, subjects in no plan, plan subjects nobody teaches. Links open each record; cards can fill them in. | Saved data, `propose_*` setup cards |
+| **E. Rules** | Plain-language rules are read by the existing rule reader; the card shows each as understood with must / preference, lists anything Rivelle can't use as not added, and flags existing rules about the same teacher, subject or section. Rules can be removed (and put back) or made stricter / looser. | Rule reader (`interpret` / `confirm`), `propose_add_rules`, `propose_delete_rules`, `propose_rule_strength` |
+| **F. Readiness** | The setup check, split into "stops the timetable" and "worth a look", each with Ask Sam and Fix. After a change applied from the chat, the panel re-checks progress and says where setup stands. | `check_setup`, `SetupCheckPanel` |
+| **G. Generation** | The card says what generating does; Apply starts the existing job; the chat follows it to ready / couldn't be made / ready with compromises ("What was loosened?"), with Ask Sam why on failure. | `generate_timetable`, compromise notes, the failure diagnosis |
+| **H. Review and adjustment** | Questions are answered from the timetable itself (a section's or teacher's week, who's free). Moves and locks are cards showing both lessons and the version, checked like a drag; Apply uses the existing move / lock; the result says if a rule is now broken; Undo moves it back. | `find_section`, `find_teacher`, `free_teachers`, slot board, `move_slot`, `lock_slot` |
+| **I. Ongoing operations** | Update the timetable after plan changes (keeping what's still right), replace a teacher, cover for absent teachers and emailing it, versions, exports explained. Returning users see "Picking up where you left off", the school and timetable in use, and Sam's notes. | `timetable_updates`, substitutions, versions, notes |

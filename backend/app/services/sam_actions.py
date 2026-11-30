@@ -618,7 +618,9 @@ def propose_add_rules(db, school, user, role, args):
         res = c_router.interpret_constraint(ConstraintInterpretRequest(school_id=school.id, text=piece), db, user)
         if res.understood and res.rule:
             rules.append({"rule": res.rule, "source": piece})
-            changes.append(res.sentence or piece)
+            strength = str((res.rule or {}).get("strength") or "required")
+            label = {"required": "must", "strong_preference": "strong preference", "preference": "preference"}.get(strength, strength)
+            changes.append(f"{res.sentence or piece} ({label})")
             if res.unknown_names:
                 unclear.append(f"\"{piece}\" mentions {', '.join(res.unknown_names)}, which the school doesn't have")
         else:
@@ -627,7 +629,49 @@ def propose_add_rules(db, school, user, role, args):
         raise ActionError("I couldn't turn that into a rule. " + " ".join(unclear[:3]))
     return _proposal("add_rules", school, user, {"rules": rules},
                      f"Add {len(rules)} rule{'s' if len(rules) != 1 else ''}", changes,
-                     [f"Not added: {u}" for u in unclear])
+                     [f"Not added (Rivelle can't use it as written): {u}" for u in unclear]
+                     + _related_rules(db, school.id, changes))
+
+
+def _related_rules(db, school_id: int, sentences: list[str]) -> list[str]:
+    """Existing rules about the same teacher, subject or section as the new
+    ones - worth a look in case they pull against each other."""
+    names = ([t.name for t in db.query(Teacher).filter(Teacher.school_id == school_id)]
+             + [s.name for s in db.query(Subject).filter(Subject.school_id == school_id)]
+             + [label(c) for c in db.query(ClassGroup).filter(ClassGroup.school_id == school_id)])
+    text = " ".join(sentences).lower()
+    mentioned = {n.lower() for n in names if len(n) > 2 and re.search(r"(?<!\w)" + re.escape(n.lower()) + r"(?!\w)", text)}
+    out = []
+    for r in db.query(Constraint).filter(Constraint.school_id == school_id):
+        d = (r.description or "").strip()
+        if d and any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", d.lower()) for n in mentioned):
+            out.append(f"Check it doesn't clash with your rule: {d[:150]}")
+        if len(out) >= 3:
+            break
+    return out
+
+
+_STRENGTH_WORDS = {"must": ("required", True, 1), "strong": ("strong_preference", False, 5),
+                   "preference": ("preference", False, 1)}
+
+
+def propose_rule_strength(db, school, user, role, args):
+    _admin_only(role)
+    try:
+        r = db.get(Constraint, int(args.get("rule_id")))
+    except (TypeError, ValueError):
+        r = None
+    if not r or r.school_id != school.id:
+        raise ActionError("I couldn't find that rule. Ask me to list your rules first.")
+    want = str(args.get("strength") or "").lower()
+    key = "must" if want.startswith("must") or want in ("required", "hard") else "strong" if "strong" in want else "preference"
+    ir_strength, hard, weight = _STRENGTH_WORDS[key]
+    now = "must" if r.is_hard else "preference"
+    if hard == bool(r.is_hard) and (hard or (r.weight or 1) == weight):
+        raise ActionError(f"That rule is already a {now}.")
+    word = {"must": "a must (always kept)", "strong": "a strong preference", "preference": "a preference (kept when possible)"}[key]
+    return _proposal("rule_strength", school, user, {"id": r.id, "strength": ir_strength, "hard": hard, "weight": weight},
+                     "Change how strict a rule is", [f"{(r.description or r.type)[:150]}: becomes {word}"])
 
 
 def propose_generate(db, school, user, role, args):
@@ -658,6 +702,7 @@ BUILDERS = {
     "propose_copy_plan": propose_copy_plan,
     "propose_add_rules": propose_add_rules,
     "propose_generate": propose_generate,
+    "propose_rule_strength": propose_rule_strength,
 }
 
 _SECTIONS_ARG = {"type": "array", "items": {"type": "string"},
@@ -712,6 +757,10 @@ TOOL_SPECS = {
     "propose_add_rules": ("Add one or more rules written in plain English, e.g. 'Ravi is off on Friday afternoons'. Pass their words.", {
         "text": {"type": "string"}}, ["text"]),
     "propose_generate": ("Make a new timetable from the current setup, after checking nothing stops it.", {}, []),
+    "propose_rule_strength": ("Make a rule a must (always kept), a strong preference, or a preference (kept when "
+                              "possible). Use the rule's id from list_rules.", {
+        "rule_id": {"type": "integer"}, "strength": {"type": "string", "enum": ["must", "strong preference", "preference"]}},
+        ["rule_id", "strength"]),
 }
 
 
@@ -873,6 +922,25 @@ def execute(db: Session, school: School, user: User, kind: str, data: dict) -> d
         return _done(f"Added {len(made)} rule{'s' if len(made) != 1 else ''}.", failed,
                      undo("delete_rules", ids=[m.id for m in made]) if made else None, {"tab": "constraints"})
 
+    if kind == "rule_strength":
+        from app.schemas.constraint import ConstraintUpdate
+        from app.services.constraint_ir import rule_from_dict
+        from app.services.constraint_ir_english import render as render_rule
+        r = db.get(Constraint, data["id"])
+        if not r or r.school_id != sid:
+            raise HTTPException(status_code=404, detail="That rule isn't there any more.")
+        before = {"parameters": r.parameters, "is_hard": r.is_hard, "weight": r.weight, "description": r.description}
+        fields = {"is_hard": data["hard"], "weight": data["weight"]}
+        if r.type == "ir" and isinstance(r.parameters, dict):
+            params = {**r.parameters, "strength": data["strength"]}
+            fields["parameters"] = params
+            try:
+                fields["description"] = render_rule(rule_from_dict(params))
+            except Exception:  # noqa: BLE001 - keep the old wording if it can't be re-rendered
+                pass
+        c_r.update_constraint(r.id, ConstraintUpdate(**fields), db, user)
+        return _done("The rule is updated.", [], undo("restore_rule", id=r.id, fields=before), {"tab": "constraints"})
+
     if kind == "generate":
         tt = tt_r.generate_timetable(school_id=sid, keep_placed=False, db=db, current_user=user)
         n = getattr(tt, "version_number", None)
@@ -926,6 +994,10 @@ def undo(db: Session, school: School, user: User, data: dict) -> dict:
     if op == "delete_rules":
         n = delete_all(data["ids"], Constraint, c_r.delete_constraint, "rule")
         return _done(f"Undone: removed {n} rule{'s' if n != 1 else ''}.", failed)
+    if op == "restore_rule":
+        from app.schemas.constraint import ConstraintUpdate
+        c_r.update_constraint(data["id"], ConstraintUpdate(**data["fields"]), db, user)
+        return _done("Undone: the rule is back as it was.", [], None, {"tab": "constraints"})
     if op == "restore_subject":
         s_r.update_subject(data["id"], SubjectUpdate(**data["fields"]), db, user)
         return _done("Undone: the subject is back as it was.")

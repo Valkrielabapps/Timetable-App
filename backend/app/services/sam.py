@@ -214,7 +214,10 @@ def find_teacher(db: Session, school: School, args: dict) -> dict:
 def find_section(db: Session, school: School, args: dict) -> dict:
     sid = school.id
     sections = db.query(ClassGroup).filter(ClassGroup.school_id == sid).all()
-    found = _closest(str(args.get("name", "")), {_label(c): c for c in sections})
+    # "8A", "VIII-A", "Grade 8" first (the same matching the changes use),
+    # then a close spelling.
+    found, _ = sam_actions.resolve_sections(db, sid, [str(args.get("name", ""))])
+    found = found[:6] or _closest(str(args.get("name", "")), {_label(c): c for c in sections})
     if not found:
         return {"found": False, "note": "No section with a name like that.", "some_sections": [_label(c) for c in sections[:_LIST_CAP]]}
     subjects = {s.id: s.name for s in db.query(Subject).filter(Subject.school_id == sid).all()}
@@ -233,8 +236,69 @@ def find_section(db: Session, school: School, args: dict) -> dict:
             ],
             "periods_planned": sum(r.periods_per_week for r in reqs),
             "lesson_periods_in_week": week,
+            "week_in_current_timetable": _section_week(db, school, cg),
         })
     return {"found": True, "sections": out}
+
+
+def _section_week(db: Session, school: School, cg: ClassGroup) -> dict | None:
+    cur = _current(db, school)
+    if not cur:
+        return None
+    periods = {p.id: p for p in db.query(Period).filter(Period.school_id == school.id)}
+    numbers = lesson_numbers(periods.values())
+    subjects = {x.id: x.name for x in db.query(Subject).filter(Subject.school_id == school.id)}
+    teachers = {x.id: x.name for x in db.query(Teacher).filter(Teacher.school_id == school.id)}
+    week: dict[str, list[str]] = {}
+    entries = db.query(TimetableEntry).filter(TimetableEntry.timetable_id == cur.id,
+                                              TimetableEntry.class_group_id == cg.id).all()
+    for e in sorted(entries, key=lambda e: (periods[e.period_id].day_of_week, periods[e.period_id].order) if e.period_id in periods else (9, 0)):
+        p = periods.get(e.period_id)
+        if not p:
+            continue
+        week.setdefault(_DAYS[p.day_of_week], []).append(
+            f"P{numbers.get(p.id, '?')} {subjects.get(e.subject_id, '?')} ({teachers.get(e.teacher_id, 'no teacher yet')})"
+            + (" locked" if e.locked else ""))
+    return {"timetable": _version_name(cur), "days": week}
+
+
+def find_gaps(db: Session, school: School, args: dict) -> dict:
+    """What's missing or doesn't add up in the saved setup, by record, so the
+    user can find and fix each one."""
+    sid = school.id
+    sections = db.query(ClassGroup).filter(ClassGroup.school_id == sid).all()
+    teachers = db.query(Teacher).filter(Teacher.school_id == sid).all()
+    subjects = db.query(Subject).filter(Subject.school_id == sid).all()
+    reqs = (db.query(SubjectRequirement).join(ClassGroup, ClassGroup.id == SubjectRequirement.class_group_id)
+            .filter(ClassGroup.school_id == sid).all())
+    week = len(_lesson_periods(db, sid))
+    per_cg: dict[int, int] = {}
+    for r in reqs:
+        per_cg[r.class_group_id] = per_cg.get(r.class_group_id, 0) + (r.periods_per_week or 0)
+    for b in db.query(ElectiveBlock).filter(ElectiveBlock.school_id == sid):
+        per_cg[b.class_group_id] = per_cg.get(b.class_group_id, 0) + (b.periods_per_week or 0)
+    used_subjects = {r.subject_id for r in reqs}
+    assigned = {r.preferred_teacher_id for r in reqs if r.preferred_teacher_id}
+    cap = _LIST_CAP
+    out = {
+        "school_week_periods": week,
+        "sections_without_a_plan": [_label(c) for c in sections if c.id not in per_cg][:cap],
+        "sections_over_the_week": [f"{_label(c)}: {per_cg[c.id]} of {week}" for c in sections
+                                   if week and per_cg.get(c.id, 0) > week][:cap],
+        "sections_with_free_periods": [f"{_label(c)}: {per_cg[c.id]} of {week}" for c in sections
+                                       if week and 0 < per_cg.get(c.id, 0) < week][:cap],
+        "teachers_with_no_subjects": [t.name for t in teachers if not t.qualified_subject_ids][:cap],
+        "teachers_not_in_any_plan": [t.name for t in teachers if t.id not in assigned][:cap],
+        "subjects_in_no_plan": [x.name for x in subjects if x.id not in used_subjects][:cap],
+        "plan_subjects_with_nobody_who_teaches_them": sorted({
+            next((x.name for x in subjects if x.id == r.subject_id), "?") for r in reqs
+            if not r.preferred_teacher_id and not any(r.subject_id in (t.qualified_subject_ids or []) for t in teachers)
+        })[:cap],
+    }
+    if not week:
+        out["note"] = "The school week isn't set yet (Setup)."
+    return out
+
 
 
 def list_rules(db: Session, school: School, args: dict) -> dict:
@@ -345,6 +409,17 @@ def _next_step(db: Session, school: School) -> dict:
         "Look through it, drag anything you want moved, then export it as Excel or PDF.", "timetable")}
 
 
+# Why each step matters, in one line, for Sam and the panel.
+_MATTERS = {
+    "Add your classes and sections": "Every timetable is made for sections; without them there's nothing to schedule.",
+    "Set your school week": "The days, periods and breaks are the grid every lesson has to fit into.",
+    "Add your subjects": "Plans and rules are written in terms of subjects.",
+    "Add your teachers": "Rivelle picks who teaches each lesson from your teachers and what they can teach.",
+    "Fill in each section's weekly plan": "The plan says how many periods of each subject a section gets; a "
+                                          "section with no plan gets no lessons.",
+    "Generate your timetable": "This is where Rivelle builds the timetable from everything above.",
+}
+
 _STEPS: contextvars.ContextVar = contextvars.ContextVar("sam_steps", default=None)
 
 
@@ -357,7 +432,7 @@ def next_steps(db: Session, school: School) -> dict:
     token = _STEPS.set(None)
     try:
         out = _next_step(db, school)
-        out["steps"] = _STEPS.get() or []
+        out["steps"] = [{**st, "matters": _MATTERS.get(st["title"], "")} for st in (_STEPS.get() or [])]
         return out
     finally:
         _STEPS.reset(token)
@@ -374,6 +449,12 @@ def offer_support_ticket(db: Session, school: School, args: dict) -> dict:
 
 
 TOOLS = {
+    "find_gaps": (find_gaps, {
+        "description": ("What's missing or doesn't add up in the saved setup, record by record: sections with no "
+                        "plan or more/fewer periods than the week, teachers with no subjects or in no plan, "
+                        "subjects in no plan, plan subjects nobody teaches. Use it to help them complete their data."),
+        "input_schema": {"type": "object", "properties": {}},
+    }),
     "whats_next": (whats_next, {
         "description": "Where the school is on the way to a timetable and the one thing to do next. Use when they ask what to do now, seem stuck, or have just finished something.",
         "input_schema": {"type": "object", "properties": {}},
@@ -446,7 +527,9 @@ def _progress_lines(progress: dict | None) -> str:
     steps = (progress or {}).get("steps") or []
     if not steps:
         return ""
-    return "Setup steps: " + "; ".join(f"{'done' if st['done'] else 'not done'}: {st['title']}" for st in steps) + "\n"
+    return ("Setup steps: " + "; ".join(f"{'done' if st['done'] else 'not done'}: {st['title']}"
+                                        + ("" if st["done"] or not st.get("matters") else f" ({st['matters']})")
+                                        for st in steps) + "\n")
 
 
 def _snapshot(db: Session, school: School, progress: dict | None) -> str:
@@ -567,6 +650,18 @@ def _system(school: School, role: str, screen: str | None, user_name: str | None
         "'You said earlier...' for the conversation, 'From my notes...' for school notes. If the chat and the "
         "saved data disagree, trust the saved data and say so.\n"
         "- Fit the steps to who they are and how their school is set up (What they can do, School setup).\n\n"
+        "Through the journey:\n"
+        "- First visit or a greeting with an empty school: say in one line what you can do (explain, check "
+        "their setup, help with uploads, make changes after they approve), then ask what they want to do or "
+        "offer the first step. Always mention they can do everything themselves on the screens too.\n"
+        "- Setup questions: say what's done, what's missing and why it matters (Setup steps), and give the next "
+        "step with a button. For missing or inconsistent records, use find_gaps and name the records.\n"
+        "- Rules: the card shows how each rule was understood and whether it's a must or a preference; anything "
+        "Rivelle can't use is listed as not added. Mention related rules it might clash with.\n"
+        "- Before generating: run the setup check, sort problems into 'stops the timetable' and 'worth a look', "
+        "and link each to its fix.\n"
+        "- After a timetable: answer questions from the timetable itself (find_section, find_teacher, "
+        "free_teachers) and say which version you mean.\n\n"
         "When something isn't clear:\n"
         "- Never guess at a change. If a detail is missing or could mean two things (two teachers with that name, "
         "which day, how many periods, which sections), ask one focused question with ask_choice, giving the "
