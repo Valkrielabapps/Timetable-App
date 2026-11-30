@@ -192,7 +192,7 @@ SOURCE_LABELS = {
 }
 
 
-CHECKS = {"setup_check": "Setup check", "free_teachers": "Timetable"}
+CHECKS = {"setup_check": "Setup check", "free_teachers": "Timetable", "timetable_check": "Timetable check"}
 
 
 def sources(looked_at: list[str], used_notes: bool, has_history: bool, proposed: bool,

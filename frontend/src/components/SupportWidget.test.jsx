@@ -2,7 +2,7 @@ import React from 'react'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn(), samConfirm: vi.fn(), samUndo: vi.fn(), samNext: vi.fn(() => Promise.resolve(null)), bulkImportPreview: vi.fn(), samNotes: vi.fn(), samForgetNote: vi.fn(), samFeedback: vi.fn(() => Promise.resolve(null)), bulkImportTemplateUrl: vi.fn(() => '#') } }))
+vi.mock('../api', () => ({ api: { createSupportTicket: vi.fn(), askSam: vi.fn(), samConfirm: vi.fn(), samUndo: vi.fn(), samNext: vi.fn(() => Promise.resolve(null)), bulkImportPreview: vi.fn(), samNotes: vi.fn(), samForgetNote: vi.fn(), samFeedback: vi.fn(() => Promise.resolve(null)), samHistory: vi.fn(), samCapabilities: vi.fn(), bulkImportTemplateUrl: vi.fn(() => '#') } }))
 import { api } from '../api'
 import SupportWidget from './SupportWidget'
 import { friendlyError } from '../lib/samErrors'
@@ -348,7 +348,8 @@ describe('SupportWidget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Forget' }))
     await waitFor(() => expect(api.samForgetNote).toHaveBeenCalledWith(3, 5))
     expect(await screen.findByText(/Forgotten:/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'What Sam remembers' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'What Sam remembers' }))
     expect(await screen.findByText('Grade 11 has two streams.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }))
     expect(screen.getByLabelText('Your question')).toBeInTheDocument()
@@ -629,5 +630,48 @@ describe('SupportWidget', () => {
     await screen.findByTestId('sam-action')
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
     expect(await screen.findByText('Setup: 2 of 6 steps done. Next: Add your subjects.')).toBeInTheDocument()
+  })
+
+  it('says what Sam can and can’t do, fitted to the user', async () => {
+    api.samCapabilities.mockResolvedValueOnce({
+      answers: ['How to do something in Rivelle'], prepares: ['Add sections'], applies_after_ok: 'Only after you press Apply.',
+      needs_details: ['Which one'], not_sam: [{ what: 'Payments', where: 'Settings > Plan & billing' }],
+    })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'What Sam can do' }))
+    const about = await screen.findByTestId('sam-about')
+    await waitFor(() => expect(about).toHaveTextContent('Sam can prepare for you'))
+    expect(about).toHaveTextContent('Only after you press Apply.')
+    expect(about).toHaveTextContent('Payments: Settings > Plan & billing')
+  })
+
+  it('lists changes made through Sam and can undo one from there', async () => {
+    api.samHistory
+      .mockResolvedValueOnce([{ id: 1, op: 'apply', status: 'applied', title: 'Add 2 sections', message: 'Added 2 sections.', by: 'Allen', created_at: '2026-11-30T10:00:00Z', undone: false, undo_token: 'u1' }])
+      .mockResolvedValueOnce([{ id: 2, op: 'undo', status: 'applied', title: 'Add 2 sections', message: 'Undone.', by: 'Allen', created_at: '2026-11-30T10:05:00Z', undone: false, undo_token: null },
+        { id: 1, op: 'apply', status: 'applied', title: 'Add 2 sections', message: 'Added 2 sections.', by: 'Allen', created_at: '2026-11-30T10:00:00Z', undone: true, undo_token: null }])
+    api.samUndo.mockResolvedValueOnce({ message: 'Undone: removed 2 sections.' })
+    const onDataChanged = vi.fn()
+    render(<SupportWidget schoolId={3} onDataChanged={onDataChanged} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Changes made' }))
+    const list = await screen.findByTestId('sam-history')
+    await waitFor(() => expect(list).toHaveTextContent('Add 2 sections'))
+    fireEvent.click(within(list).getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(api.samUndo).toHaveBeenCalledWith(3, 'u1'))
+    await waitFor(() => expect(screen.getByTestId('sam-history')).toHaveTextContent('undone later'))
+    expect(onDataChanged).toHaveBeenCalled()
+  })
+
+  it('a card says who or what it affects', async () => {
+    api.askSam.mockResolvedValueOnce({ reply: 'Check it.', ticket: null, actions: [{ token: 't', kind: 'plan_rows', title: 'Chitra for Maths', affects: ['Chitra (teacher)', 'Grade 8 A (section)'], changes: ['Grade 8 A: Maths, taught by Chitra'], warnings: [] }] })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'chitra for 8a maths' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByTestId('sam-action')).toHaveTextContent('Affects: Chitra (teacher), Grade 8 A (section)')
   })
 })

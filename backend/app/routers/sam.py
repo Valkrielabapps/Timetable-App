@@ -296,3 +296,29 @@ def sam_feedback(
         detail={"reason": payload.reason, "comment": (payload.comment or "").strip() or None,
                 "question": payload.question, "reply": payload.reply, "screen": payload.screen},
     )
+
+
+@router.get("/{school_id}/sam/capabilities")
+def sam_capabilities(
+    school_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """What Sam can answer, prepare and apply for this user, what it needs
+    more detail for, and what it leaves to a screen or support."""
+    from app.services import sam_boundaries
+    role = require_school_access(db, current_user, school_id, min_role="viewer", allow_locked=True)
+    return sam_boundaries.for_role(role)
+
+
+@router.get("/{school_id}/sam/history")
+def sam_history(
+    school_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Changes made through Sam for this school, newest first, with Undo
+    where it's still possible for this user."""
+    from app.services import sam_audit
+    role = require_school_access(db, current_user, school_id, min_role="viewer", allow_locked=True)
+    return sam_audit.history(db, school_id, current_user.id, role in ("owner", "admin"))

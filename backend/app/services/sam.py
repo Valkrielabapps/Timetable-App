@@ -37,6 +37,7 @@ from app.models.school import (
 from app.services import plans as _plans
 from app.services import sam_actions
 from app.services import sam_memory
+from app.services import sam_boundaries
 from app.services import sam_language as _lang
 from app.services import sam_actions_comms
 from app.services.setup_check import check_setup
@@ -302,13 +303,80 @@ def find_gaps(db: Session, school: School, args: dict) -> dict:
 
 
 def list_rules(db: Session, school: School, args: dict) -> dict:
+    """The school's rules with what Rivelle itself says about each: whether
+    the timetable maker can enforce it, clashes with other rules it found,
+    and whether the timetable in use was made with it."""
+    from app.routers import constraints as c_router
     rules = db.query(Constraint).filter(Constraint.school_id == school.id).order_by(Constraint.id).all()
+    cur = _current(db, school)
+    data = c_router._load_resolution_data(db, school.id)
+    out = []
+    for r in rules[:40]:
+        try:
+            info = c_router._to_out(db, r, data)
+            enforced, conflicts = info.enforced, list(info.conflicts or [])[:3]
+        except Exception:  # noqa: BLE001 - the rule is still worth listing
+            enforced, conflicts = None, []
+        out.append({
+            "id": r.id, "rule": (r.description or r.type)[:200],
+            "kind": "must" if r.is_hard else "preference",
+            "enforced": enforced,
+            "clashes_with": conflicts,
+            "in_timetable_in_use": (None if cur is None else not _added_after_timetable(r, cur)),
+        })
+    return {"count": len(rules), "rules": out,
+            "note": "enforced=false means Rivelle can't apply it as written; in_timetable_in_use=false means it "
+                    "was added after that timetable was made (generate or update to apply it)."}
+
+
+def _added_after_timetable(rule, tt) -> bool:
+    from app.routers import timetables as tt_router
+    try:
+        return bool(tt_router._added_after(rule, tt))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def timetable_check(db: Session, school: School, args: dict) -> dict:
+    """Rivelle's own check of the timetable in use: the rules it breaks,
+    rules saved after it was made, lessons without a teacher, compromises,
+    and plan changes it doesn't have yet. The only basis for saying a
+    timetable is fine."""
+    from app.routers import timetables as tt_router
+    cur = _current(db, school)
+    if cur is None:
+        return {"timetable": None, "verdict": "There's no timetable yet."}
+    try:
+        raw = tt_router._violations_after_edit(db, cur)
+    except Exception:  # noqa: BLE001
+        log.exception("Sam: timetable check failed for school %s", school.id)
+        return {"timetable": _version_name(cur), "verdict": "The timetable check couldn't run just now."}
+    broken = []
+    for v in raw[:12]:
+        d = v if isinstance(v, dict) else v.model_dump() if hasattr(v, "model_dump") else vars(v)
+        broken.append({"rule": str(d.get("description", ""))[:160], "strength": d.get("strength"),
+                       "detail": str(d.get("detail", ""))[:160]})
+    pending = [r.description or r.type for r in db.query(Constraint).filter(Constraint.school_id == school.id)
+               if _added_after_timetable(r, cur)][:8]
+    no_teacher = db.query(TimetableEntry).filter(TimetableEntry.timetable_id == cur.id,
+                                                 TimetableEntry.teacher_id.is_(None)).count()
+    comp = (cur.generation_notes or {}).get("compromise") or None
+    try:
+        from app.services import adjust
+        waiting = len(adjust.plan_changes(db, school.id, cur).get("changes") or [])
+    except Exception:  # noqa: BLE001
+        waiting = None
+    clean = not broken and not pending and not no_teacher and not (comp and not comp.get("accepted")) and not waiting
     return {
-        "count": len(rules),
-        "rules": [
-            {"id": r.id, "rule": (r.description or r.type)[:200], "kind": "must" if r.is_hard else "preference"}
-            for r in rules[:40]
-        ],
+        "timetable": _version_name(cur), "status": cur.status, "made_with": cur.solver_status,
+        "rules_broken": broken, "rules_broken_count": len(raw),
+        "rules_added_after_it_was_made": pending,
+        "lessons_without_a_teacher": no_teacher,
+        "compromise": ({"rules_loosened": len(comp.get("rules") or []), "accepted": bool(comp.get("accepted"))}
+                       if comp else None),
+        "plan_changes_not_in_it": waiting,
+        "verdict": ("Rivelle's checks find nothing wrong with it." if clean
+                    else "Rivelle's checks found the things listed here."),
     }
 
 
@@ -449,6 +517,12 @@ def offer_support_ticket(db: Session, school: School, args: dict) -> dict:
 
 
 TOOLS = {
+    "timetable_check": (timetable_check, {
+        "description": ("Rivelle's own check of the timetable in use: rules it breaks, rules added after it was made, "
+                        "lessons with no teacher, compromises, plan changes it doesn't have. Call it before saying "
+                        "anything about whether the timetable is fine or follows a rule."),
+        "input_schema": {"type": "object", "properties": {}},
+    }),
     "find_gaps": (find_gaps, {
         "description": ("What's missing or doesn't add up in the saved setup, record by record: sections with no "
                         "plan or more/fewer periods than the week, teachers with no subjects or in no plan, "
@@ -650,6 +724,18 @@ def _system(school: School, role: str, screen: str | None, user_name: str | None
         "'You said earlier...' for the conversation, 'From my notes...' for school notes. If the chat and the "
         "saved data disagree, trust the saved data and say so.\n"
         "- Fit the steps to who they are and how their school is set up (What they can do, School setup).\n\n"
+        "Being trustworthy:\n"
+        "- Never say a timetable is valid, clash-free or follows a rule unless timetable_check (or the setup check) "
+        "says so; then say it's what Rivelle's check found.\n"
+        "- Never say a rule is applied if list_rules shows enforced=false (Rivelle can't apply it as written) or "
+        "in_timetable_in_use=false (added after the timetable was made: generate or update to apply it). Say which.\n"
+        "- Keep three things apart: facts (from their saved data or Rivelle's checks - say so), suggestions (start "
+        "with 'I'd suggest' and say why), and changes (only ever as a card; never say a change is done until the "
+        "card says it was applied).\n"
+        "- When you aren't sure, say so in plain words and ask for the one missing detail. Never fill a gap with a "
+        "likely guess.\n"
+        "- If saved data and the conversation disagree, the saved data wins; point it out.\n\n"
+        + sam_boundaries.prompt_block() + "\n\n"
         "Through the journey:\n"
         "- First visit or a greeting with an empty school: say in one line what you can do (explain, check "
         "their setup, help with uploads, make changes after they approve), then ask what they want to do or "
@@ -931,6 +1017,12 @@ def _propose(db, school, user, role, name, args, out: SamReply) -> str:
         out.blocked.append({"title": "Couldn't prepare that", "reason": "Something went wrong on our side."})
         return json.dumps({"cannot": "Something went wrong preparing that. Suggest doing it in the app, or support."})
     prop["understood"] = understood or None
+    try:
+        hits = sam_memory.refs(db, school.id, " ".join([prop.get("title", ""), *prop.get("changes", [])]), limit=8)
+        kind_word = {"teacher": "teacher", "section": "section", "subject": "subject", "rule": "rule", "version": "version"}
+        prop["affects"] = [f"{h['label']} ({kind_word.get(h['type'], h['type'])})" for h in hits]
+    except Exception:  # noqa: BLE001
+        prop["affects"] = []
     if prop.get("kind") in _TIMETABLE_KINDS:
         cur = _current(db, school)
         prop["context"] = f"Timetable in use: {_version_name(cur)}" if cur else "No timetable yet"

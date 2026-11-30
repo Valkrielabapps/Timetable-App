@@ -164,3 +164,38 @@ def usage(db: Session, days: int = 30, school_id: int | None = None) -> dict:
             d[c] += getattr(r, c) or 0
             s[c] += getattr(r, c) or 0
     return {"days": days, "totals": totals, "by_day": dict(sorted(by_day.items())), "by_school": by_school}
+
+
+def history(db: Session, school_id: int, user_id: int, is_admin: bool, limit: int = 30) -> list[dict]:
+    """The school's changes made through Sam, newest first, for the panel's
+    "Changes made" view. Each says whether it was undone, and - for the
+    admin who made it, within the hour - carries its undo token."""
+    import jwt as _jwt
+
+    from app.core.config import settings
+    from app.models.school import SamAction
+    from app.models.user import User
+    rows = db.query(SamAction).filter(SamAction.school_id == school_id).order_by(SamAction.id.desc()).limit(limit).all()
+    used = {r.token_id for r in db.query(SamAction.token_id).filter(SamAction.school_id == school_id,
+                                                                     SamAction.op == "undo")}
+    names = {u.id: (u.name or u.email) for u in db.query(User).filter(User.id.in_({r.user_id for r in rows} or {0}))}
+    out = []
+    for r in rows:
+        undo_token = (r.result or {}).get("undo_token")
+        undone, can_undo = False, False
+        if undo_token:
+            try:
+                claims = _jwt.decode(undo_token, settings.jwt_secret, algorithms=[settings.jwt_algorithm],
+                                     audience="sam-action", options={"verify_exp": False})
+                undone = claims.get("jti") in used
+                fresh = claims.get("exp", 0) > datetime.now(timezone.utc).timestamp()
+                can_undo = is_admin and r.user_id == user_id and fresh and not undone and r.status == "applied"
+            except _jwt.PyJWTError:
+                pass
+        out.append({
+            "id": r.id, "op": r.op, "status": r.status, "title": r.title, "summary": r.summary,
+            "message": (r.result or {}).get("message"), "by": names.get(r.user_id, "someone"),
+            "created_at": r.created_at, "undone": undone,
+            "undo_token": undo_token if can_undo else None,
+        })
+    return out

@@ -165,3 +165,46 @@ opens them, or acts through them.
 | **G. Generation** | The card says what generating does; Apply starts the existing job; the chat follows it to ready / couldn't be made / ready with compromises ("What was loosened?"), with Ask Sam why on failure. | `generate_timetable`, compromise notes, the failure diagnosis |
 | **H. Review and adjustment** | Questions are answered from the timetable itself (a section's or teacher's week, who's free). Moves and locks are cards showing both lessons and the version, checked like a drag; Apply uses the existing move / lock; the result says if a rule is now broken; Undo moves it back. | `find_section`, `find_teacher`, `free_teachers`, slot board, `move_slot`, `lock_slot` |
 | **I. Ongoing operations** | Update the timetable after plan changes (keeping what's still right), replace a teacher, cover for absent teachers and emailing it, versions, exports explained. Returning users see "Picking up where you left off", the school and timetable in use, and Sam's notes. | `timetable_updates`, substitutions, versions, notes |
+
+## Boundaries, behaviour and control
+
+**Boundaries** live in one file, `backend/app/services/sam_boundaries.py`:
+what Sam answers, what it prepares, what it applies (only after Apply),
+what it asks about first, and what it leaves to a screen or support
+(payments, team access, Clear all data, deleting the school or an account,
+bell times, editing a rule's wording, anything broken). The same lists go
+into Sam's instructions and to users as "What Sam can do" in the panel's
+More menu (`GET sam/capabilities`), fitted to their role: a viewer is told
+Sam can explain everything but only an admin can make changes.
+
+**Behaviour** Sam is held to:
+
+- Ambiguity: builders refuse to pick between look-alike teachers, sections,
+  subjects, periods or rules and return the choices; Sam asks with options.
+- Validity: Sam may only call a timetable fine, clash-free or following a
+  rule on the strength of `timetable_check` - Rivelle's own check of the
+  version in use (rules broken, rules added after it was made, lessons with
+  no teacher, compromises, plan changes it doesn't have) - or the setup
+  check, and says that's what the check found.
+- Rules: `list_rules` reports, from the Constraints service itself, whether
+  each rule can be enforced, clashes Rivelle found with other rules, and
+  whether the timetable in use was made with it. Sam may not call a rule
+  applied when it isn't; a card lists unusable rules as not added.
+- Facts, suggestions and actions stay apart: facts name their source (the
+  line under each answer says what it was based on), suggestions start "I'd
+  suggest", changes exist only as cards.
+- Uncertainty is said plainly with the one missing detail asked for; saved
+  data wins over the conversation.
+
+**Control** the user has:
+
+- Every change is a card first: what Sam understood, the timetable it's
+  about, who or what it affects (`affects`), each change, a summary (how
+  many, undoable or not, sends email), and Apply / Cancel / See where.
+- Deletes are red and say they can't be undone; emails ask twice.
+- After Apply, the card says what happened (and what a moved lesson now
+  breaks); Undo is offered for an hour.
+- "Changes made" in the More menu lists the school's changes through Sam
+  with who and when, marks those undone, and offers Undo to the person who
+  made one while it's fresh (`GET sam/history`); after that, the screens
+  or a new request to Sam put it back.

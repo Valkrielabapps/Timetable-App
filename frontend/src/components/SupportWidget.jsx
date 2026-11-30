@@ -95,7 +95,13 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   const [nextStep, setNextStep] = useState(null)
   const [attachment, setAttachment] = useState(null) // a File for the next message
   const [importing, setImporting] = useState(null) // { kind, file } in the upload window
-  const [notesOpen, setNotesOpen] = useState(false)
+  // Besides the chat, the panel can show: what Sam remembers ('notes'), the
+  // changes made through Sam ('history') or what Sam can do ('about').
+  const [sideView, setSideView] = useState(null)
+  const notesOpen = sideView !== null
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [history, setHistory] = useState(null)
+  const [caps, setCaps] = useState(null)
   const [notes, setNotes] = useState(null) // what Sam remembers, when that list is open
   const fileRef = useRef(null)
   const [lastImport, setLastImport] = useState(() => recentImport())
@@ -351,8 +357,39 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
     addSystem(`${watch.label} is taking longer than usual. Open Timetable to see how it’s going.`, 'info')
   }
 
+  async function openHistory() {
+    setSideView('history')
+    setHistory(null)
+    try {
+      setHistory(await api.samHistory(schoolId))
+    } catch {
+      setHistory([])
+    }
+  }
+
+  async function openAbout() {
+    setSideView('about')
+    if (caps) return
+    try {
+      setCaps(await api.samCapabilities(schoolId))
+    } catch {
+      setCaps(null)
+    }
+  }
+
+  async function undoFromHistory(h) {
+    try {
+      const res = await api.samUndo(schoolId, h.undo_token)
+      addSystem(res.message || 'Undone.', 'success')
+      onDataChanged?.()
+    } catch (err) {
+      addSystem(friendlyError(err), 'error')
+    }
+    openHistory()
+  }
+
   async function openNotes() {
-    setNotesOpen(true)
+    setSideView('notes')
     setNotes(null)
     try {
       setNotes(await api.samNotes(schoolId))
@@ -483,14 +520,49 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                 >
                   A{bigText ? '−' : '+'}
                 </button>
-                {canAsk && (
+                {canAsk && notesOpen && (
                   <button
                     type="button"
-                    onClick={() => (notesOpen ? setNotesOpen(false) : openNotes())}
+                    onClick={() => setSideView(null)}
                     className="rounded-md px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100"
                   >
-                    {notesOpen ? 'Back to chat' : 'What Sam remembers'}
+                    Back to chat
                   </button>
+                )}
+                {canAsk && !notesOpen && (
+                  <span className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setMoreOpen((v) => !v)}
+                      aria-expanded={moreOpen}
+                      aria-haspopup="menu"
+                      className="rounded-md px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100"
+                    >
+                      More
+                    </button>
+                    {moreOpen && (
+                      <span role="menu" className="absolute right-0 top-full z-10 mt-1 flex w-48 flex-col rounded-md border border-slate-200 bg-white py-1 text-left shadow-lg">
+                        {[
+                          ['What Sam can do', openAbout],
+                          ['Changes made', openHistory],
+                          ['What Sam remembers', openNotes],
+                        ].map(([label, fn]) => (
+                          <button
+                            key={label}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setMoreOpen(false)
+                              fn()
+                            }}
+                            className="px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50"
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </span>
+                    )}
+                  </span>
                 )}
                 {canAsk && messages.length > 0 && !notesOpen && (
                   <button
@@ -515,7 +587,52 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                 </button>
               </div>
 
-              {canAsk && notesOpen && (
+              {canAsk && sideView === 'history' && (
+                <div className="flex-1 overflow-y-auto px-4 py-3 text-sm" data-testid="sam-history">
+                  <p className="text-xs text-slate-500">Changes made through Sam for this school, newest first.</p>
+                  {history === null && <p className="mt-3 text-slate-400">Loading…</p>}
+                  {history?.length === 0 && <p className="mt-3 text-slate-500">No changes yet.</p>}
+                  <ul className="mt-3 space-y-2">
+                    {history?.map((h) => (
+                      <li key={h.id} className="rounded-md border border-slate-200 p-2">
+                        <p className="text-xs text-slate-500">
+                          {h.op === 'undo' ? 'Undo' : h.status === 'applied' ? 'Applied' : h.status === 'failed' ? 'Didn’t work' : 'In progress'}
+                          {h.undone ? ' · undone later' : ''} · {h.by} · {new Date(h.created_at).toLocaleString()}
+                        </p>
+                        <p className="font-medium text-slate-900">{h.title}</p>
+                        {h.message && <p className="text-xs text-slate-600">{h.message}</p>}
+                        {h.undo_token && (
+                          <button type="button" onClick={() => undoFromHistory(h)} className="mt-1 rounded-md border border-slate-300 px-2 py-0.5 text-xs font-medium hover:bg-slate-50">
+                            Undo
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-3 text-xs text-slate-500">Undo works for an hour, for the person who made the change. After that, change it back on the screens, or ask Sam.</p>
+                </div>
+              )}
+              {canAsk && sideView === 'about' && (
+                <div className="flex-1 overflow-y-auto px-4 py-3 text-sm" data-testid="sam-about">
+                  {!caps && <p className="text-slate-400">Loading…</p>}
+                  {caps && (
+                    <>
+                      <AboutList title="Sam can answer" items={caps.answers} />
+                      {caps.prepares?.length > 0 && <AboutList title="Sam can prepare for you" items={caps.prepares} />}
+                      <p className="mt-3 text-xs font-semibold text-slate-800">What happens to changes</p>
+                      <p className="mt-0.5 text-xs text-slate-700">{caps.applies_after_ok}</p>
+                      {caps.needs_details?.length > 0 && <AboutList title="Sam will ask first about" items={caps.needs_details} />}
+                      <p className="mt-3 text-xs font-semibold text-slate-800">Not Sam: do these on the screens or with support</p>
+                      <ul className="mt-1 space-y-0.5 text-xs text-slate-700">
+                        {caps.not_sam.map((n) => (
+                          <li key={n.what}>· {n.what}: <span className="text-slate-500">{n.where}</span></li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </div>
+              )}
+              {canAsk && sideView === 'notes' && (
                 <div className="flex-1 overflow-y-auto px-4 py-3 text-sm" data-testid="sam-notes">
                   <p className="text-xs text-slate-500">
                     Things your school told Sam that aren’t saved anywhere else in Rivelle. Sam uses them in every chat.
@@ -1181,6 +1298,17 @@ function CopyButton({ text }) {
   )
 }
 
+function AboutList({ title, items }) {
+  return (
+    <>
+      <p className="mt-3 text-xs font-semibold text-slate-800 first:mt-0">{title}</p>
+      <ul className="mt-1 space-y-0.5 text-xs text-slate-700">
+        {items.map((i) => <li key={i}>· {i}</li>)}
+      </ul>
+    </>
+  )
+}
+
 // Under one of Sam's replies: notes it saved or forgot, links to what it
 // named, and where the answer came from.
 const REF_WORD = { section: 'Open', teacher: 'Open', subject: 'Open', rule: 'Open rule', version: 'Open' }
@@ -1327,6 +1455,12 @@ function ActionCard({ card, onConfirm, onCancel, onUndo, onShow, onCheck, onBack
         {waiting ? 'Proposed change · needs your OK' : state === 'done' ? 'Change made' : state === 'undone' ? 'Change undone' : 'Proposed change'}
       </p>
       {card.context && <p className="mb-1 text-xs text-slate-600">{card.context}</p>}
+      {card.affects?.length > 0 && (
+        <p className="mb-1 text-xs text-slate-600">
+          <span className="font-medium text-slate-800">Affects: </span>
+          {card.affects.join(', ')}
+        </p>
+      )}
       {card.understood && (
         <p className="mb-1.5 text-xs text-slate-600">
           <span className="font-medium text-slate-800">What I understood: </span>
