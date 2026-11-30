@@ -33,6 +33,9 @@ def remember(db: Session, school_id: int, user_id: int | None, text: str) -> dic
     text = " ".join(str(text or "").split())[:300]
     if len(text) < 3:
         return {"cannot": "Nothing to remember."}
+    from app.services.sam_privacy import looks_personal
+    if looks_personal(text):
+        return {"cannot": "Notes can't hold personal details like phone numbers, email addresses or ID numbers."}
     have = notes(db, school_id)
     if any(n.text.lower() == text.lower() for n in have):
         return {"already_remembered": True}
@@ -72,7 +75,8 @@ NOTE_TOOLS = [
                      "will matter later - e.g. 'Saturday is a half day for Grades 1-5', 'Grade 11 has a Science "
                      "and a Commerce stream', 'Mrs Rao is the timetable coordinator'. Not for things the app "
                      "already saves (teachers, rules, plans - change those with the propose_ tools), not for "
-                     "one-off requests, never anything about students. Tell them you'll remember it."),
+                     "one-off requests, never anything about students or personal details (phone numbers, addresses, health, "
+                     "family). Tell them you'll remember it."),
      "input_schema": {"type": "object", "properties": {"text": {"type": "string", "description": "one short sentence"}},
                       "required": ["text"]}},
     {"name": "forget_note",

@@ -20,6 +20,7 @@ import CalendarTab from './components/CalendarTab'
 import DemoTab from './components/DemoTab'
 import SettingsTab from './components/SettingsTab'
 import SupportWidget from './components/SupportWidget'
+import { clearSamChats } from './lib/samBus'
 import PaymentStatusPage from './components/PaymentStatusPage'
 import UpgradePrompt from './components/UpgradePrompt'
 import PlanPicker from './components/PlanPicker'
@@ -542,6 +543,9 @@ function App() {
     // previous user's schools and timetables from cache before their own
     // requests resolved.
     queryClient.clear()
+    // Sam's conversations are kept in this browser per person; a shared
+    // computer shouldn't hand them to whoever signs in next.
+    clearSamChats()
     setToken(null)
     setUser(null)
     setSchools([])
@@ -1169,6 +1173,7 @@ function App() {
         screen={tab === 'entry' ? dataEntrySubView : tab}
         onNavigate={handleNavigate}
         canEdit={!isViewer}
+        userId={user?.id}
         onDockChange={setSamDocked}
         onOpenRef={(ref) => {
           // A section, teacher, subject, rule or version Sam named.

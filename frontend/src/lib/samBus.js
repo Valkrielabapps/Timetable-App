@@ -51,3 +51,18 @@ export function onAskSam(fn) {
 export function _resetSamBus() {
   latest = null
 }
+
+/** Sign-out: remove every Sam conversation kept in this browser, so the next
+ * person on a shared computer starts with none. */
+export function clearSamChats() {
+  try {
+    const gone = []
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i)
+      if (k && /^rivelle:sam:\d/.test(k)) gone.push(k)
+    }
+    gone.forEach((k) => window.localStorage.removeItem(k))
+  } catch {
+    // Storage blocked: nothing was kept anyway.
+  }
+}

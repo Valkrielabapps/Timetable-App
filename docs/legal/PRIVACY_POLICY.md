@@ -2,7 +2,7 @@
 
 # Privacy Policy
 
-**Effective date: 12 October 2026**
+**Effective date: 30 November 2026**
 
 Arpith David Ratnaraj, sole proprietor, trading as Rivelle ("**we**", "**us**", "**our**") operates Rivelle (the "**Service**"), a web application that helps schools and colleges generate and manage class timetables. This Privacy Policy explains what information we collect, why we collect it, and what rights you have over it.
 
@@ -50,6 +50,14 @@ We do **not** sell your personal information, and we do not use your school's da
 
 Certain features - plain-language rule parsing, infeasibility explanations, conversational timetable editing, and "extract setup from a document" - send relevant data (e.g. the rule text you type, the relevant portion of your timetable, or an uploaded spreadsheet's contents) to **Anthropic** (the maker of the Claude AI models) via their API, solely to generate the requested output. Anthropic processes this data under its own API terms and does not use API data to train its models by default. These features can be avoided entirely by using the equivalent manual entry methods (typed rules use a non-AI fallback parser automatically when the AI service is unavailable).
 
+### 4.1 Sam, the in-app assistant
+
+Sam answers questions about using the Service and, for school admins, prepares changes that are only made after the admin reviews and approves them. To answer, Sam sends **only what the question needs** to Anthropic: the question and the recent conversation, the school's name and a short summary of its setup (school type, week, grades, board), and - when the question needs them - names of sections, subjects and teachers, the school's rules and timetable lessons, the asking user's first name and role, and notes the school asked Sam to remember. For an attached file, only its name and type are sent; the file itself is read by the normal upload, which shows what it read before anything is saved.
+
+Sam **never** sends email addresses or phone numbers (they are removed before anything is sent), passwords, payment or invoice details, student records (the Service does not keep any), or any other school's data. Under Anthropic's commercial terms, data sent through its API is not used to train its models.
+
+**Conversations with Sam are not stored on our servers.** They are kept in the user's own browser, separately for each user and school, for up to 30 days, and are removed when the user clears the chat or signs out. We keep: a log of changes made through Sam (who, when and what changed, without email addresses) for 365 days; daily usage counts (numbers only) for 400 days; notes a school asks Sam to remember, until an admin removes them; and answers a user marks as not helpful, to improve Sam. Members of a school can see the school's notes and its log of changes made through Sam; each user's conversation is visible only to them. Users can report a wrong or inappropriate answer from the chat (Was this helpful? > No).
+
 ## 5. Who we share information with
 
 We share information only with the service providers who help us run the Service, each acting under their own security and privacy commitments:
@@ -68,7 +76,7 @@ We do not share your information with data brokers or advertisers. We may disclo
 
 ## 6. Data retention
 
-We retain your account and school data for as long as your account remains active. If you close your account or your school stops using the Service, we will delete your school's data within a reasonable period upon request, except where we are required to retain certain records (e.g. payment records) for legal or tax purposes.
+We retain your account and school data for as long as your account remains active. If you close your account or your school stops using the Service, we will delete your school's data within a reasonable period upon request, except where we are required to retain certain records (e.g. payment records) for legal or tax purposes. Records kept for Sam, the in-app assistant, are described in Section 4.1.
 
 ## 7. Data security
 

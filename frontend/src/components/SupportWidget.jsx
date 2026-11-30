@@ -71,12 +71,14 @@ function transcript(messages) {
     .join('\n\n')
 }
 
-export default function SupportWidget({ schoolId, screen, onNavigate, onDataChanged, onOpenRef, onDockChange, canEdit = true }) {
+export default function SupportWidget({ schoolId, userId, screen, onNavigate, onDataChanged, onOpenRef, onDockChange, canEdit = true }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [form, setForm] = useState(null) // null | { category, subject, message }
   // { role, content, ticket?, error?, actions?, choices? } - kept per school
   // in this browser, so the thread survives a reload (see loadChat).
-  const [messages, setMessages] = useState(() => loadChat(schoolId))
+  // Each person's own conversation with each school: never shared.
+  const chatKey = schoolId == null ? null : userId != null ? `${userId}:${schoolId}` : String(schoolId)
+  const [messages, setMessages] = useState(() => loadChat(chatKey))
   // The chat came back from an earlier visit: say so once, above it.
   const [resumed, setResumed] = useState(() => messages.length > 0)
   const [stage, setStage] = useState(0) // what the thinking line says
@@ -130,17 +132,17 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
   }
 
   // Another school picked: its own conversation.
-  const chatSchool = useRef(schoolId)
+  const chatSchool = useRef(chatKey)
   useEffect(() => {
-    if (chatSchool.current === schoolId) return
-    chatSchool.current = schoolId
-    const loaded = loadChat(schoolId)
+    if (chatSchool.current === chatKey) return
+    chatSchool.current = chatKey
+    const loaded = loadChat(chatKey)
     setMessages(loaded)
     setResumed(loaded.length > 0)
-  }, [schoolId])
+  }, [chatKey])
   useEffect(() => {
-    if (chatSchool.current === schoolId) saveChat(schoolId, messages)
-  }, [schoolId, messages])
+    if (chatSchool.current === chatKey) saveChat(chatKey, messages)
+  }, [chatKey, messages])
 
   useEffect(() => {
     if (!menuOpen) return undefined
@@ -217,7 +219,9 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
     const question = text.trim() || (file ? 'I’ve attached a file.' : '')
     if (!question || thinking || !canAsk) return
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return
-    const userMsg = file ? { role: 'user', content: `${question}\n[Attached: ${file.name}]`, file } : { role: 'user', content: question }
+    const userMsg = file
+      ? { role: 'user', content: `${question}\n[Attached: ${file.name}]`, file, at: Date.now() }
+      : { role: 'user', content: question, at: Date.now() }
     const history = [...messages, userMsg]
     setMessages(history)
     setDraft('')
@@ -256,7 +260,8 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
         ...prev,
         {
           role: 'assistant',
-          content: res.reply || 'Check this and press Confirm.',
+          at: Date.now(),
+          content: res.reply || 'Check this and press Apply.',
           ticket: res.ticket || null,
           actions: (res.actions || []).map((a) => ({ ...a, state: 'pending', at: Date.now() })),
           choices: res.choices?.options?.length ? res.choices : null,
@@ -571,7 +576,7 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                     disabled={thinking}
                     className="rounded-md px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100 disabled:opacity-50"
                   >
-                    New chat
+                    Clear chat
                   </button>
                 )}
                 <button
@@ -622,6 +627,16 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                       <p className="mt-3 text-xs font-semibold text-slate-800">What happens to changes</p>
                       <p className="mt-0.5 text-xs text-slate-700">{caps.applies_after_ok}</p>
                       {caps.needs_details?.length > 0 && <AboutList title="Sam will ask first about" items={caps.needs_details} />}
+                      {caps.privacy && (
+                        <div data-testid="sam-about-privacy">
+                          <p className="mt-3 text-xs font-semibold text-slate-800">Your data</p>
+                          <p className="mt-0.5 text-xs text-slate-700">To answer, Sam sends only what the question needs to {caps.privacy.provider}. {caps.privacy.training}</p>
+                          <AboutList title="Sent" items={caps.privacy.sent} />
+                          <AboutList title="Never sent" items={caps.privacy.not_sent} />
+                          <p className="mt-2 text-xs text-slate-700">{caps.privacy.chat_kept}</p>
+                          <p className="mt-1 text-xs text-slate-700">{caps.privacy.server_kept}</p>
+                        </div>
+                      )}
                       <p className="mt-3 text-xs font-semibold text-slate-800">Not Sam: do these on the screens or with support</p>
                       <ul className="mt-1 space-y-0.5 text-xs text-slate-700">
                         {caps.not_sam.map((n) => (
@@ -677,6 +692,10 @@ export default function SupportWidget({ schoolId, screen, onNavigate, onDataChan
                           {canEdit && <li>· Make changes for you, after you check and Apply</li>}
                           <li>· You can always do it yourself on the screens too</li>
                         </ul>
+                        <p className="mt-2 text-xs text-slate-500" data-testid="sam-privacy-note">
+                          Sam sends your question and the school details it needs to our AI provider to answer. Please
+                          don’t share phone numbers or personal details. <button type="button" onClick={openAbout} className="underline">Your data</button>
+                        </p>
                         {step && (
                           <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3" data-testid="sam-next-step">
                             <p className="text-xs font-medium text-slate-500">
@@ -1157,6 +1176,7 @@ const FEEDBACK_REASONS = [
   ['wrong', 'Wrong'],
   ['unclear', 'Unclear'],
   ['not_helpful', 'Didn’t help'],
+  ['sensitive', 'Shared something it shouldn’t'],
   ['other', 'Something else'],
 ]
 
@@ -1362,17 +1382,19 @@ function MessageExtras({ m, canEdit, onForget, onOpenRef, onFeedback, onSimpler 
 // The conversation, kept per school in this browser. Files aren't kept (an
 // offer to open one can't come back), and a card that was waiting for
 // Confirm long enough for its token to run out comes back as expired.
-const CHAT_KEY = (schoolId) => `rivelle:sam:${schoolId}`
+const CHAT_KEY = (key) => `rivelle:sam:${key}`
 const CARD_LIFE_MS = 14 * 60 * 1000
+// How long a conversation is kept in the browser.
+const CHAT_DAYS = 30
 
-function loadChat(schoolId) {
-  if (schoolId == null) return []
+function loadChat(key) {
+  if (key == null) return []
   try {
-    const raw = window.localStorage.getItem(CHAT_KEY(schoolId))
+    const raw = window.localStorage.getItem(CHAT_KEY(key))
     const saved = raw ? JSON.parse(raw) : []
     if (!Array.isArray(saved)) return []
     const now = Date.now()
-    return saved.map((m) => ({
+    return saved.filter((m) => !m.at || now - m.at < CHAT_DAYS * 86400000).map((m) => ({
       ...m,
       actions: m.actions?.map((a) =>
         ['pending', 'checking', 'working'].includes(a.state) && !(a.at && now - a.at < CARD_LIFE_MS)
@@ -1385,12 +1407,12 @@ function loadChat(schoolId) {
   }
 }
 
-function saveChat(schoolId, messages) {
-  if (schoolId == null) return
+function saveChat(key, messages) {
+  if (key == null) return
   try {
     const keep = messages.slice(-100).map(({ file, importOffer, ...m }) => m) // eslint-disable-line no-unused-vars
-    if (keep.length) window.localStorage.setItem(CHAT_KEY(schoolId), JSON.stringify(keep))
-    else window.localStorage.removeItem(CHAT_KEY(schoolId))
+    if (keep.length) window.localStorage.setItem(CHAT_KEY(key), JSON.stringify(keep))
+    else window.localStorage.removeItem(CHAT_KEY(key))
   } catch {
     // Storage full or blocked: the chat still works for this visit.
   }

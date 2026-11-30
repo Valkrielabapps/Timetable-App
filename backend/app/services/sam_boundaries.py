@@ -57,6 +57,21 @@ def for_role(role: str) -> dict:
                             "can make changes.",
         "needs_details": NEEDS_DETAILS if admin else [],
         "not_sam": [{"what": w, "where": where} for w, where in NOT_SAM],
+        "privacy": _privacy(),
+    }
+
+
+def _privacy() -> dict:
+    from app.services.sam_privacy import NOT_SENT, SENT
+    return {
+        "provider": "Anthropic (the company that makes Claude)",
+        "sent": SENT,
+        "not_sent": NOT_SENT,
+        "training": "Under Anthropic's commercial terms, what Rivelle sends isn't used to train its models.",
+        "chat_kept": "Your conversation is kept only in this browser, for you and this school, for 30 days or "
+                     "until you clear it or sign out. Rivelle's servers don't keep it.",
+        "server_kept": "Rivelle keeps a log of changes made through Sam (365 days), daily usage counts (400 days), "
+                       "your school's notes to Sam, and answers you mark as not helpful.",
     }
 
 

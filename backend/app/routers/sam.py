@@ -270,7 +270,8 @@ class FeedbackIn(BaseModel):
     screen: str | None = Field(default=None, max_length=30)
 
 
-_REASONS = {"wrong": "Wrong", "unclear": "Unclear", "not_helpful": "Didn't help", "other": "Other"}
+_REASONS = {"wrong": "Wrong", "unclear": "Unclear", "not_helpful": "Didn't help",
+            "sensitive": "Shared something it shouldn't", "other": "Other"}
 
 
 @router.post("/{school_id}/sam/feedback", status_code=204)
@@ -290,11 +291,15 @@ def sam_feedback(
         return
     from app.services import problem_log
     why = _REASONS.get(payload.reason or "", "Not helpful")
-    question = " ".join(payload.question.split())[:150]
+    from app.services.sam_privacy import scrub
+    question = scrub(" ".join(payload.question.split())[:150])
     problem_log.record(
-        "sam_feedback", f"{why}: {question}" if question else why, school_id=school_id, user_id=current_user.id,
-        detail={"reason": payload.reason, "comment": (payload.comment or "").strip() or None,
-                "question": payload.question, "reply": payload.reply, "screen": payload.screen},
+        "sam_feedback", (f"{why}: {question}" if question else why) if payload.reason != "sensitive"
+        else f"Needs a look - {why}: {question}" if question else f"Needs a look - {why}", school_id=school_id, user_id=current_user.id,
+        # Kept without email addresses or phone numbers: the log is for fixing
+        # Sam, not for anyone's personal details.
+        detail={"reason": payload.reason, "comment": scrub((payload.comment or "").strip()) or None,
+                "question": scrub(payload.question), "reply": scrub(payload.reply), "screen": payload.screen},
     )
 
 

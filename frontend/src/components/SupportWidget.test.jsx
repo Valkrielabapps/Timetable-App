@@ -674,4 +674,46 @@ describe('SupportWidget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     expect(await screen.findByTestId('sam-action')).toHaveTextContent('Affects: Chitra (teacher), Grade 8 A (section)')
   })
+
+  it('says what goes to the AI provider and what never does, and how long the chat is kept', async () => {
+    api.samCapabilities.mockResolvedValueOnce({
+      answers: ['a'], prepares: [], applies_after_ok: 'Nothing', needs_details: [], not_sam: [],
+      privacy: { provider: 'Anthropic', training: 'Not used for training.', sent: ['Your question'], not_sent: ['Phone numbers'],
+        chat_kept: 'Kept in this browser for 30 days.', server_kept: 'A log of changes.' },
+    })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    expect(screen.getByTestId('sam-privacy-note')).toHaveTextContent('don’t share phone numbers')
+    fireEvent.click(screen.getByRole('button', { name: 'Your data' }))
+    const p = await screen.findByTestId('sam-about-privacy')
+    expect(p).toHaveTextContent('Never sent')
+    expect(p).toHaveTextContent('Phone numbers')
+    expect(p).toHaveTextContent('Kept in this browser for 30 days.')
+  })
+
+  it('keeps each person’s conversation apart, and drops it after 30 days', () => {
+    const old = Date.now() - 31 * 86400000
+    window.localStorage.setItem('rivelle:sam:7:3', JSON.stringify([
+      { role: 'user', content: 'old question', at: old }, { role: 'user', content: 'mine', at: Date.now() }]))
+    window.localStorage.setItem('rivelle:sam:8:3', JSON.stringify([{ role: 'user', content: 'someone else', at: Date.now() }]))
+    render(<SupportWidget schoolId={3} userId={7} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    expect(screen.getByText('mine')).toBeInTheDocument()
+    expect(screen.queryByText('old question')).not.toBeInTheDocument()
+    expect(screen.queryByText('someone else')).not.toBeInTheDocument()
+  })
+
+  it('a response can be reported as sharing something it shouldn’t', async () => {
+    api.samFeedback.mockClear()
+    api.askSam.mockResolvedValueOnce({ reply: 'Here it is.', ticket: null, actions: [] })
+    render(<SupportWidget schoolId={3} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'q' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByText('Here it is.')
+    fireEvent.click(screen.getByRole('button', { name: 'No' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Shared something it shouldn’t' }))
+    fireEvent.click(within(screen.getByTestId('sam-feedback-reasons')).getByRole('button', { name: 'Send' }))
+    expect(api.samFeedback.mock.calls[0][1].reason).toBe('sensitive')
+  })
 })

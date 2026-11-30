@@ -37,6 +37,7 @@ from app.models.school import (
 from app.services import plans as _plans
 from app.services import sam_actions
 from app.services import sam_memory
+from app.services import sam_privacy
 from app.services import sam_boundaries
 from app.services import sam_language as _lang
 from app.services import sam_actions_comms
@@ -734,7 +735,10 @@ def _system(school: School, role: str, screen: str | None, user_name: str | None
         "card says it was applied).\n"
         "- When you aren't sure, say so in plain words and ask for the one missing detail. Never fill a gap with a "
         "likely guess.\n"
-        "- If saved data and the conversation disagree, the saved data wins; point it out.\n\n"
+        "- If saved data and the conversation disagree, the saved data wins; point it out.\n"
+        "- Privacy: never ask for or repeat phone numbers, ID numbers, addresses or anything about individual "
+        "students; Rivelle doesn't need them. If someone shares such details, don't repeat them back and say "
+        "Rivelle doesn't need them.\n\n"
         + sam_boundaries.prompt_block() + "\n\n"
         "Through the journey:\n"
         "- First visit or a greeting with an empty school: say in one line what you can do (explain, check "
@@ -824,7 +828,9 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
     if not settings.anthropic_api_key:
         raise SamUnavailable("no key")
     client = _client()
-    convo: list[dict] = [{"role": m["role"], "content": m["content"]} for m in messages]
+    # What people typed keeps email addresses (needed for invites) but not
+    # phone or ID numbers; see app/services/sam_privacy.py.
+    convo: list[dict] = [{"role": m["role"], "content": sam_privacy.scrub_message(m["content"])} for m in messages]
     # The conversation so far is cached too, so each lookup in this turn
     # doesn't pay for the whole history again.
     convo[-1] = {"role": convo[-1]["role"], "content": [
@@ -841,6 +847,7 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
     except Exception:  # the context is a help, never a reason to fail
         log.exception("Sam: couldn't work out next steps for school %s", school.id)
         progress = None
+    user_name = sam_privacy.first_name(user_name)
     system = _system(school, role, screen, user_name, progress, recent_import, can_change,
                      snapshot=_snapshot(db, school, progress), earlier=earlier, language=language)
     notes_text = sam_memory.notes_block(db, school.id)
@@ -856,6 +863,9 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
             + ("Work out what it is and call open_file_import." if can_change
                else "Only an admin can upload files; say so.")
         )
+    # The last check on everything Sam's context sends: no emails, phones or
+    # ID numbers (the user's own name is reduced to their first name).
+    system[-1]["text"] = sam_privacy.scrub(system[-1]["text"])
     out = SamReply(reply="")
     started = time.monotonic()
     for _ in range(MAX_TOOL_ROUNDS + 1):
@@ -932,7 +942,7 @@ def ask(db: Session, school: School, role: str, messages: list[dict], screen: st
                 content, is_error = json.dumps({"error": "unknown tool"}), True
             else:
                 try:
-                    content, is_error = json.dumps(fn(db, school, args), default=str)[:12000], False
+                    content, is_error = sam_privacy.scrub(json.dumps(fn(db, school, args), default=str)[:12000]), False
                 except Exception as e:
                     log.exception("Sam tool %s failed", call.name)
                     content, is_error = json.dumps({"error": "couldn't look that up just now"}), True

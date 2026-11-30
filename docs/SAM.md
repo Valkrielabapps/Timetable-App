@@ -208,3 +208,68 @@ Sam can explain everything but only an admin can make changes.
   with who and when, marks those undone, and offers Undo to the person who
   made one while it's fresh (`GET sam/history`); after that, the screens
   or a new request to Sam put it back.
+
+## Privacy and governance
+
+**What may go to the AI provider (Anthropic)** is defined in
+`backend/app/services/sam_privacy.py` and shown to users under More > What
+Sam can do > Your data:
+
+- Sent, only when the question needs it: the question and recent
+  conversation (last 30 messages, older ones as a short record); the
+  school's name and a one-line setup summary; names of sections, subjects
+  and teachers, rules as written, timetable lessons (from lookups); the
+  user's first name and role; an attached file's name and type; the
+  school's notes to Sam.
+- Never sent: email addresses and phone numbers (scrubbed from all context
+  and lookup results), ID-like numbers, passwords, payment and invoice
+  details, student records (Rivelle keeps none), file contents, other
+  schools' data. People's own messages keep email addresses (needed to
+  invite a colleague) but lose phone and ID numbers.
+- Under Anthropic's commercial terms, API inputs aren't used for training.
+
+**Minimum context**: each turn carries a few lines about the school; every
+detail beyond that comes from a lookup the question triggered, scoped to
+the one school and capped in size.
+
+**Telling users**: the empty chat says that questions and the school
+details they need go to the AI provider and asks people not to share phone
+numbers or personal details; "Your data" lists what is and isn't sent and
+what's kept; the Privacy Policy has a section 4.1 on Sam.
+
+**Retention and deletion**
+
+| Record | Where | Kept | Deleted by |
+| --- | --- | --- | --- |
+| Conversation | The user's browser, per user and school | 30 days | Clear chat, signing out, the browser |
+| Notes to Sam | `sam_notes` | Until removed | An admin (Forget), Clear all data, deleting the school |
+| Change log | `sam_actions` (no email addresses) | 365 days | Deleting the school |
+| Usage counts | `sam_usage` (numbers only) | 400 days | Deleting the school |
+| Flagged answers | `problem_events` (no email addresses or phone numbers) | With the problem log | Deleting the school |
+
+Deleting an account removes the user from the change log, notes and
+feedback (`SET NULL`); the school's records stay.
+
+**Logs without personal data**: usage is counts only; the change log keeps
+the card's words with email addresses removed; feedback is scrubbed of
+email addresses and phone numbers; server log lines carry school and user
+ids, never message text.
+
+**Same boundaries as the timetable**: every Sam endpoint checks
+`require_school_access`; tokens are bound to school and user; lookups read
+one school; cross-school tests cover every Sam route.
+
+**Reporting a wrong or sensitive answer**: Was this helpful? > No, with
+Wrong / Unclear / Didn't help / Shared something it shouldn't / Something
+else and an optional comment. "Shared something it shouldn't" reaches the
+admin page's Problems list marked "Needs a look".
+
+**Who sees what**
+
+| | The user | Other admins | Viewers | Rivelle staff (admin page) |
+| --- | --- | --- | --- | --- |
+| A conversation | Yes (their own) | No | No | No |
+| Changes made through Sam | Yes, Undo on their own for an hour | Yes, no Undo | Yes, no Undo | Yes |
+| Notes to Sam | Yes | Yes, can Forget | Yes, read only | In the school's data export |
+| Usage counts | No | No | No | Yes |
+| Flagged answers | No | No | No | Yes (Problems) |
