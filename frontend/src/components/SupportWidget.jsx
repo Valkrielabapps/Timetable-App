@@ -507,7 +507,10 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
                   <p className="text-xs text-slate-500">
                     {canAsk
                       ? nextStep?.school
-                        ? `${nextStep.school}${nextStep.timetable ? ` · ${nextStep.timetable.label} in use` : ' · no timetable yet'}`
+                        ? <>
+                            <span className="block truncate">{nextStep.school}</span>
+                            <span className="block">{nextStep.timetable ? `${nextStep.timetable.label} in use` : 'No timetable yet'}</span>
+                          </>
                         : 'Ask anything about using Rivelle'
                       : 'We usually reply within one working day.'}
                   </p>
