@@ -3,6 +3,7 @@ import { confirmDialog } from './confirmDialog'
 import TeacherPicker from './TeacherPicker'
 import { sortByName, sortSections } from '../sorting'
 import { blockSectionIds, groupSectionIds } from '../electiveSections'
+import InfoTip from './InfoTip'
 
 /**
  * A section's elective blocks: subjects studied at the same time, each
@@ -163,14 +164,11 @@ export default function ElectiveBlocksPanel({
     <div ref={panelRef} className="flex flex-col gap-3 border-t border-slate-200 pt-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h4 className="text-base font-medium">Elective blocks</h4>
-          <p className="mt-1 max-w-2xl text-sm text-slate-500">
-            Subjects studied at the same time, each student taking one, for example
+          <h4 className="flex items-center gap-1.5 text-base font-medium">Elective blocks<InfoTip label="Elective blocks">Subjects studied at the same time, each student taking one, for example
             Physics / Accounts / Biology. Every subject in a block runs in the same periods
             with its own teacher, so a block counts once towards the week. A block can
             include other sections too: their students join the same classes, for example
-            9 A and 9 B taking Maths or History together.
-          </p>
+            9 A and 9 B taking Maths or History together.</InfoTip></h4>
         </div>
         {!readOnly && editing === null && (
           <button
@@ -435,6 +433,7 @@ function BlockForm({
       <div>
         <div className="mb-1 flex items-center gap-2 text-xs font-medium text-slate-500">
           Sections in this block
+          <InfoTip label="Sections in this block">Students from every ticked section are free at the same time and go to the same classes.</InfoTip>
           {!showSections && (
             <button
               type="button"
@@ -447,9 +446,6 @@ function BlockForm({
         </div>
         {showSections ? (
           <>
-            <p className="mb-1 text-xs text-slate-500">
-              Students from every ticked section are free at the same time and go to the same classes.
-            </p>
             <div className="grid grid-cols-2 gap-1 sm:grid-cols-3 md:grid-cols-4" role="group" aria-label="Sections in this block">
               {sectionChoices.map((cg) => (
                 <label key={cg.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm hover:bg-white">

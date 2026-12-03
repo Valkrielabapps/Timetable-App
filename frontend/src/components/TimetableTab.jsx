@@ -30,6 +30,7 @@ import Workspace from './timetable/Workspace'
 import PlainView from './timetable/PlainView'
 import { buildRows, sectionTitle } from './timetable/lessonLogic'
 import './timetable/workspace.css'
+import InfoTip from './InfoTip'
 
 // Failed generations whose reasons have already been shown and closed. Kept
 // outside the component so switching tabs and back doesn't pop the same
@@ -695,7 +696,10 @@ export default function TimetableTab({
       {drawer === 'rules' && (
         <aside className="tw-drawer" aria-label="Rules">
           <header>
-            <h2>Rules</h2>
+            <h2 style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              Rules
+              <InfoTip label="Rules">A lesson dropped by hand can break a rule. It stays on the timetable and is listed here until you fix it, or change the rule on the Constraints step.</InfoTip>
+            </h2>
             <button type="button" className="tw-btn" onClick={() => setDrawer(null)}>Close</button>
           </header>
           {compromise && (
@@ -723,7 +727,6 @@ export default function TimetableTab({
           <SetupCheckPanel check={setupCheck} loading={checkingSetup} onFix={onFix} readOnly={readOnly} schoolId={schoolId} />
           {brokenRules.length > 0 ? (
             <>
-              <p className="tw-drawer-note">A lesson dropped by hand can break a rule. It stays on the timetable and is listed here until you fix it, or change the rule on the Constraints step.</p>
               {/* The rule's own confirmed sentence, not a paraphrase: it's what
                   the Constraints step shows. */}
               {brokenRules.map((r) => (
@@ -736,13 +739,15 @@ export default function TimetableTab({
           ) : solved ? <p className="tw-drawer-note">No rules broken.</p> : null}
           {unmetPreferences.length > 0 && (
             <div>
-              <h3 style={{ fontSize: 13, fontWeight: 600 }}>Preferences not met everywhere</h3>
+              <h3 style={{ fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+                Preferences not met everywhere
+                <InfoTip label="Preferences not met everywhere">That&rsquo;s allowed for a preference. If one must always hold, reword it on the Constraints step without &ldquo;try to&rdquo; to make it a rule.</InfoTip>
+              </h3>
               {unmetPreferences.map((p) => (
                 <div key={p.description} className="tw-line">
                   <div>{p.description}<small>Not met in {p.details.length} {p.details.length === 1 ? 'case' : 'cases'}: {p.details.slice(0, 5).join('; ')}{p.details.length > 5 ? `, and ${p.details.length - 5} more` : ''}</small></div>
                 </div>
               ))}
-              <p className="tw-drawer-note" style={{ marginTop: 6, fontSize: 12 }}>That&rsquo;s allowed for a preference. If one must always hold, reword it on the Constraints step without &ldquo;try to&rdquo; to make it a rule.</p>
             </div>
           )}
           {noTeacherYet.length > 0 && (
@@ -775,10 +780,12 @@ export default function TimetableTab({
       {drawer === 'freeze' && solved && (
         <aside className="tw-drawer" aria-label="Freezing">
           <header>
-            <h2>❄ Freezing</h2>
+            <h2 style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              ❄ Freezing
+              <InfoTip label="Freezing">Frozen lessons stay where they are when you generate. Nothing can be dropped on them.</InfoTip>
+            </h2>
             <button type="button" className="tw-btn" onClick={() => setDrawer(null)}>Close</button>
           </header>
-          <p className="tw-drawer-note">Frozen lessons stay where they are when you generate. Nothing can be dropped on them.</p>
           <div className="tw-seg" style={{ alignSelf: 'flex-start' }} role="tablist" aria-label="Freeze by">
             {[['sections', 'Sections', frozenById.size], ['subjects', 'Subjects', subjectFreezes.length]].map(([id, label, count]) => (
               <button key={id} type="button" role="tab" aria-selected={freezeTab === id} className={freezeTab === id ? 'tw-on' : ''} onClick={() => setFreezeTab(id)}>
@@ -1193,10 +1200,12 @@ export function PlanChanges({ changes, onUpdate, busy }) {
       <ul className="list-disc pl-5 text-sm">
         {changes.map((c) => <li key={c.text}>{c.text}</li>)}
       </ul>
-      <button type="button" className="tw-btn tw-primary" disabled={busy} onClick={onUpdate} style={{ alignSelf: 'flex-start' }}>
-        Update the timetable
-      </button>
-      <p className="tw-drawer-note">Keeps every lesson that&rsquo;s still right; only the changes are placed.</p>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <button type="button" className="tw-btn tw-primary" disabled={busy} onClick={onUpdate}>
+          Update the timetable
+        </button>
+        <InfoTip label="Update the timetable">Keeps every lesson that&rsquo;s still right; only the changes are placed.</InfoTip>
+      </div>
     </>
   )
 }

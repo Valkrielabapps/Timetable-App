@@ -3,6 +3,7 @@ import { api } from '../api'
 import { useFrozenStatus, useTimetables, useVersionActions } from '../hooks/useSchoolData'
 import { pickVersions } from '../lib/versions'
 import { sortGradeKeys } from './Sidebar'
+import InfoTip from './InfoTip'
 
 /**
  * The landing tab once a school has at least one section: everything about
@@ -120,7 +121,14 @@ export default function DashboardTab({
       <div className="grid gap-6 lg:grid-cols-5">
         <section className="rounded-lg border border-slate-200 bg-white lg:col-span-2">
           <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
-            <h3 className="text-sm font-semibold">Timetable versions</h3>
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+              Timetable versions
+              <InfoTip label="Timetable versions">
+                Each time you generate, a new version appears here. One version covers every section. The newest 5
+                versions are kept. Older ones are removed when you generate, except the one you&rsquo;re working from
+                and any a frozen section is kept from.
+              </InfoTip>
+            </h3>
             <span className="text-xs text-slate-400">{versions.length} total</span>
           </div>
           {timetablesLoading ? (
@@ -152,12 +160,6 @@ export default function DashboardTab({
                 />
               ))}
             </ul>
-          )}
-          {versions.length > 0 && (
-            <p className="border-t border-slate-100 px-5 py-2.5 text-xs text-slate-500">
-              The newest 5 versions are kept. Older ones are removed when you generate, except the one you&rsquo;re
-              working from and any a frozen section is kept from.
-            </p>
           )}
         </section>
 

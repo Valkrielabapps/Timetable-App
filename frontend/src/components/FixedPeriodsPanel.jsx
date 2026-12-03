@@ -10,6 +10,14 @@ const DAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
  * class teacher) and counted in that teacher's week. See
  * School.fixed_periods on the backend.
  */
+export const FIXED_PERIODS_INFO = (
+  <>
+    A subject that’s always in the same period for some grades only, like the class teacher period in period 8
+        for Grades 1 to 5. It’s a real lesson: taught by whoever the section’s plan names (usually its class
+        teacher) and counted in their week. Give the subject as many periods a week as days it’s fixed to.
+  </>
+)
+
 export default function FixedPeriodsPanel({ grades, subjects, rules: saved, lessonsByDay, onSave, readOnly = false }) {
   const [rules, setRules] = useState(() => toRules(saved))
   const [saving, setSaving] = useState(false)
@@ -46,11 +54,6 @@ export default function FixedPeriodsPanel({ grades, subjects, rules: saved, less
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm text-slate-500">
-        A subject that’s always in the same period for some grades only, like the class teacher period in period 8
-        for Grades 1 to 5. It’s a real lesson: taught by whoever the section’s plan names (usually its class
-        teacher) and counted in their week. Give the subject as many periods a week as days it’s fixed to.
-      </p>
 
       {rules.map((rule, i) => (
         <div key={i} className="rounded-lg border border-slate-200 bg-white p-3">

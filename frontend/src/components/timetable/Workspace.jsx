@@ -4,6 +4,7 @@ import {
   buildIndex, cantMoveReason, cardState, judgeCard, judgeSlot, lessonsForTeacher, qualificationText, sectionShort,
   sectionTitle, slotEntries, teachersOfLesson,
 } from './lessonLogic'
+import InfoTip from '../InfoTip'
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const MOVE_BEFORE_DRAG = 5
@@ -574,12 +575,14 @@ export default function Workspace({
           })}
         </div>
         <div className="tw-cards" data-trash="1">
-          <h2 className="tw-cards-title">{teacher ? `Lessons ${teacher.name} is qualified for` : 'Lessons'}</h2>
+          <h2 className="tw-cards-title">
+            {teacher ? `Lessons ${teacher.name} is qualified for` : 'Lessons'}
+            <InfoTip label="Lessons">
+              {teacher ? `${qualificationText(teacher, subjects)}, from the Teachers step. ` : ''}
+              Drag a card onto a slot, or click a card and then click a slot.
+            </InfoTip>
+          </h2>
           <h2 className="tw-cards-drop">Drop here to take this lesson off the timetable</h2>
-          <p className="tw-cards-sub">
-            {teacher ? `${qualificationText(teacher, subjects)}, from the Teachers step. ` : ''}
-            Drag a card onto a slot, or click a card and then click a slot.
-          </p>
           <div className="tw-cardlist">
             {cards.map((lesson) => (
               <LessonCard

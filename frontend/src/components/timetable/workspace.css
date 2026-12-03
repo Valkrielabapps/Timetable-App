@@ -130,6 +130,7 @@ select.tw-btn { padding-right: 6px; max-width: 200px; }
 
 .tw-cards { flex: 1; min-height: 110px; overflow: auto; background: var(--tw-paper); border: 1px solid var(--tw-line); border-radius: 10px; padding: 10px 12px; }
 .tw-cards h2 { font-size: 14px; font-weight: 600; }
+.tw-cards-title { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .tw-cards-drop { display: none; }
 .tw-work[data-moving] .tw-cards { border: 2px dashed var(--tw-ink); }
 .tw-work[data-moving] .tw-cards-title { display: none; }

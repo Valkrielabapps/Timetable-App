@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import InfoTip from './InfoTip'
 import TeamTab from './TeamTab'
 import BillingSection from './BillingSection'
 import GradeCategoriesSection from './GradeCategoriesSection'
@@ -51,8 +52,10 @@ export default function SettingsTab({
   return (
     <div className="flex max-w-5xl flex-col gap-6">
       <div>
-        <h2 className="text-xl font-semibold tracking-tight">Settings</h2>
-        <p className="mt-1 text-sm text-slate-500">Manage your school, your account and who has access.</p>
+        <h2 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+          Settings
+          <InfoTip label="Settings">Manage your school, your account and who has access.</InfoTip>
+        </h2>
       </div>
 
       <div className="flex flex-col gap-6 md:flex-row">
@@ -61,6 +64,7 @@ export default function SettingsTab({
             <button
               key={s.id}
               onClick={() => setSection(s.id)}
+              title={s.hint}
               className={`rounded-md px-3 py-2 text-left ${
                 section === s.id ? 'bg-white shadow-sm ring-1 ring-slate-200' : 'hover:bg-slate-100'
               }`}
@@ -68,7 +72,6 @@ export default function SettingsTab({
               <span className={`block text-sm font-medium ${section === s.id ? 'text-slate-900' : 'text-slate-600'}`}>
                 {s.label}
               </span>
-              <span className="hidden text-xs text-slate-400 md:block">{s.hint}</span>
             </button>
           ))}
         </nav>
@@ -103,8 +106,10 @@ export default function SettingsTab({
 function Card({ title, description, children }) {
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-6">
-      <h3 className="text-base font-semibold">{title}</h3>
-      {description && <p className="mt-1 text-sm text-slate-500">{description}</p>}
+      <h3 className="flex items-center gap-2 text-base font-semibold">
+        {title}
+        {description && <InfoTip label={title}>{description}</InfoTip>}
+      </h3>
       <div className="mt-5 flex flex-col gap-5">{children}</div>
     </section>
   )
@@ -113,11 +118,13 @@ function Card({ title, description, children }) {
 function Field({ label, htmlFor, help, children }) {
   return (
     <div>
-      <label htmlFor={htmlFor} className="mb-1.5 block text-xs font-medium text-slate-500">
-        {label}
-      </label>
+      <div className="mb-1.5 flex items-center gap-1.5">
+        <label htmlFor={htmlFor} className="block text-xs font-medium text-slate-500">
+          {label}
+        </label>
+        {help && <InfoTip label={label}>{help}</InfoTip>}
+      </div>
       {children}
-      {help && <p className="mt-1.5 text-xs text-slate-400">{help}</p>}
     </div>
   )
 }
@@ -316,7 +323,12 @@ function SchoolProfile({ school, isAdmin, onRename, onUpdateInstitutionType, onS
       <EditSection title={isCollege ? 'College information' : 'School information'}>
         <Input label={isCollege ? 'College name' : 'School name'} id="sp-name" value={form.name} onChange={set('name')} error={errors.name} maxLength={120} span />
         <div className="sm:col-span-2">
-          <span className="mb-1.5 block text-xs font-medium text-slate-500">Type</span>
+          <span className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-500">
+            Type
+            <InfoTip label="Type">
+              Only changes wording and which optional fields show up (e.g. credits and lab batches for colleges). No data is removed.
+            </InfoTip>
+          </span>
           <div className="flex max-w-xs gap-2">
             {[
               { value: 'school', label: 'School' },
@@ -334,9 +346,6 @@ function SchoolProfile({ school, isAdmin, onRename, onUpdateInstitutionType, onS
               </button>
             ))}
           </div>
-          <p className="mt-1.5 text-xs text-slate-400">
-            Only changes wording and which optional fields show up (e.g. credits and lab batches for colleges). No data is removed.
-          </p>
         </div>
         <Input label={isCollege ? 'Affiliation / university' : 'Board'} id="sp-board" value={form.board} onChange={set('board')} list="sp-board-list" maxLength={80} placeholder={isCollege ? 'University of Kerala' : 'CBSE'} />
         <datalist id="sp-board-list">
@@ -361,12 +370,14 @@ function SchoolProfile({ school, isAdmin, onRename, onUpdateInstitutionType, onS
 
       <EditSection title="Academic year and leadership">
         <div>
-          <label htmlFor="sp-month" className="mb-1.5 block text-xs font-medium text-slate-500">Academic year starts in</label>
+          <div className="mb-1.5 flex items-center gap-1.5">
+            <label htmlFor="sp-month" className="block text-xs font-medium text-slate-500">Academic year starts in</label>
+            <InfoTip label="Academic year starts in">Most Indian schools start in April or June.</InfoTip>
+          </div>
           <select id="sp-month" value={form.academic_year_start_month} onChange={set('academic_year_start_month')} className={inputCls}>
             <option value="">Not set</option>
             {MONTHS.map((m, i) => <option key={m} value={String(i + 1)}>{m}</option>)}
           </select>
-          <p className="mt-1.5 text-xs text-slate-400">Most Indian schools start in April or June.</p>
         </div>
         <div />
         <Input label="Head of institution" id="sp-head" value={form.head_name} onChange={set('head_name')} maxLength={100} placeholder="Dr. Meera Nair" />
@@ -468,20 +479,19 @@ function EditSection({ title, children }) {
 function Input({ label, id, error, help, span, className, ...props }) {
   return (
     <div className={span ? 'sm:col-span-2' : undefined}>
-      <label htmlFor={id} className="mb-1.5 block text-xs font-medium text-slate-500">
-        {label}
-      </label>
+      <div className="mb-1.5 flex items-center gap-1.5">
+        <label htmlFor={id} className="block text-xs font-medium text-slate-500">
+          {label}
+        </label>
+        {help && <InfoTip label={label}>{help}</InfoTip>}
+      </div>
       <input
         id={id}
         aria-invalid={error ? 'true' : undefined}
         className={`${inputCls} max-w-none ${error ? 'border-red-400 focus:border-red-500' : ''}`}
         {...props}
       />
-      {error ? (
-        <p className="mt-1.5 text-xs text-red-600">{error}</p>
-      ) : help ? (
-        <p className="mt-1.5 text-xs text-slate-400">{help}</p>
-      ) : null}
+      {error && <p className="mt-1.5 text-xs text-red-600">{error}</p>}
     </div>
   )
 }

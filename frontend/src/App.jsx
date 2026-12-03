@@ -43,6 +43,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useTimetables } from './hooks/useSchoolData'
 import { pickVersions } from './lib/versions'
 import { pageFromLocation } from './lib/sitePages'
+import InfoTip from './components/InfoTip'
 
 // Substitutions used to be its own tab here, but it's really a sibling
 // view of the generated schedule (same data - entries, periods, teachers
@@ -1209,7 +1210,13 @@ function App() {
           >
             <h2 className="text-lg font-semibold">New school</h2>
 
-            <span className="mb-1 mt-4 block text-xs font-medium text-slate-500">Type</span>
+            <span className="mb-1 mt-4 flex items-center gap-1.5 text-xs font-medium text-slate-500">
+              Type
+              <InfoTip label="Type">
+                Just sets sensible defaults (terminology, which optional fields show up). You can
+                still use anything either way.
+              </InfoTip>
+            </span>
             <div className="flex gap-2">
               {[
                 { value: 'school', label: 'School' },
@@ -1229,10 +1236,6 @@ function App() {
                 </button>
               ))}
             </div>
-            <p className="mt-1.5 text-xs text-slate-400">
-              Just sets sensible defaults (terminology, which optional fields show up). You can
-              still use anything either way.
-            </p>
 
             <label className="mb-1 mt-4 block text-xs font-medium text-slate-500" htmlFor="new-school-name">
               {newInstitutionType === 'college' ? 'College name' : 'School name'}

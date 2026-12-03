@@ -12,6 +12,13 @@ const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Satu
  * `lessonsByDay` is the school's own day length (weekday -> lessons), so the
  * choices never offer more periods than the day has.
  */
+export const GRADE_DAY_LIMITS_INFO = (
+  <>
+    For grades that go home earlier than the rest of the school, like Grades 1 and 2. They&rsquo;re never
+        timetabled after their last period.
+  </>
+)
+
 export default function GradeDayLimitsPanel({ grades, limits, lessonsByDay, onSave, readOnly = false }) {
   const [rules, setRules] = useState(() => toRules(limits))
   const [saving, setSaving] = useState(false)
@@ -52,10 +59,6 @@ export default function GradeDayLimitsPanel({ grades, limits, lessonsByDay, onSa
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm text-slate-500">
-        For grades that go home earlier than the rest of the school, like Grades 1 and 2. They&rsquo;re never
-        timetabled after their last period.
-      </p>
 
       {rules.map((rule, i) => {
         const taken = usedElsewhere(i)

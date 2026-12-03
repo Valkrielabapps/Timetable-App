@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import SearchableSelect from './SearchableSelect'
 import { compareNames, sortSections } from '../sorting'
+import InfoTip from './InfoTip'
 
 /**
  * Freezing a subject: its lessons stay exactly where they are - periods,
@@ -181,11 +182,8 @@ export default function SubjectFreezePanel({
       {canFreeze && (
         <div className="flex flex-col gap-3 rounded-md border border-slate-200 bg-white p-3">
           <div>
-            <h4 className="text-sm font-semibold text-slate-900">Freeze a subject</h4>
-            <p className="text-xs text-slate-500">
-              Keeps its lessons from the version on screen - same periods, teachers and rooms - and regenerates
-              everything else around them.
-            </p>
+            <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">Freeze a subject<InfoTip label="Freeze a subject">Keeps its lessons from the version on screen - same periods, teachers and rooms - and regenerates
+              everything else around them.</InfoTip></h4>
           </div>
           <SearchableSelect
             ariaLabel="Subject to freeze"

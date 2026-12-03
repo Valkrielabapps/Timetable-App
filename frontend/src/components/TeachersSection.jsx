@@ -6,6 +6,7 @@ import ShortFormsPanel from './ShortFormsPanel'
 import { confirmDialog } from './confirmDialog'
 import { useElectiveBlocks, useTimetable, useTimetables } from '../hooks/useSchoolData'
 import { compareNames, loadChoice, matchesSearch, rankMatches, saveChoice, sortByName } from '../sorting'
+import InfoTip from './InfoTip'
 
 const SORTS = [
   ['name', 'Name (A–Z)'],
@@ -238,8 +239,7 @@ export default function TeachersSection({ schoolId, teachers, subjects, classGro
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h4 className="text-base font-medium">Teachers</h4>
-          <p className="mt-1 text-sm text-slate-500">Who teaches, and which subjects they cover.</p>
+          <h4 className="flex items-center gap-1.5 text-base font-medium">Teachers<InfoTip label="Teachers">Who teaches, and which subjects they cover.</InfoTip></h4>
         </div>
         {!readOnly && (
           <button

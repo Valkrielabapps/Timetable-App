@@ -3,8 +3,8 @@ import { api } from '../api'
 import BulkImportPanel from './BulkImportPanel'
 import { confirmDialog } from './confirmDialog'
 import TimetableStructurePanel from './TimetableStructurePanel'
-import GradeDayLimitsPanel from './GradeDayLimitsPanel'
-import FixedPeriodsPanel from './FixedPeriodsPanel'
+import GradeDayLimitsPanel, { GRADE_DAY_LIMITS_INFO } from './GradeDayLimitsPanel'
+import FixedPeriodsPanel, { FIXED_PERIODS_INFO } from './FixedPeriodsPanel'
 import RoomsPanel from './RoomsPanel'
 import {
   useElectiveBlockMutations,
@@ -22,6 +22,7 @@ import SetupExtractionPanel from './SetupExtractionPanel'
 import ClassPlanImport from './ClassPlanImport'
 import SubjectsSection from './SubjectsSection'
 import TeachersSection from './TeachersSection'
+import InfoTip from './InfoTip'
 
 /**
  * Data Entry is four separate sub-pages, not one combined table:
@@ -699,14 +700,11 @@ export function ClassPlansOverview({ classGroups, allRequirements, allBlocks = [
   return (
     <section aria-label="Every section" className="rounded-lg border border-slate-200 bg-white p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h4 className="text-base font-medium">Class plans</h4>
+        <h4 className="flex items-center gap-1.5 text-base font-medium">Class plans<InfoTip label="Class plans">For each section: its subjects, periods a week and who teaches them. Pick a section to open its plan.</InfoTip></h4>
         <p className="text-xs text-slate-500">
           {lessons > 0 ? `${done} of ${sections.length} sections fill the week's ${lessons} lessons` : `${sections.length} sections`}
         </p>
       </div>
-      <p className="mt-0.5 text-sm text-slate-500">
-        For each section: its subjects, periods a week and who teaches them. Pick a section to open its plan.
-      </p>
       <div className="mt-3 flex flex-wrap gap-1.5">
         {sections.map((c) => {
           const n = planned.get(c.id) ?? 0
@@ -758,11 +756,8 @@ function SetupSection({ schoolId, periods, grades, onPeriodsSaved, gradeDayLimit
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <h4 className="text-base font-medium">Setup</h4>
-        <p className="mt-1 text-sm text-slate-500">
-          Your school's daily schedule (periods) and physical rooms. Configure these once, then
-          add subjects and teachers.
-        </p>
+        <h4 className="flex items-center gap-1.5 text-base font-medium">Setup<InfoTip label="Setup">Your school's daily schedule (periods) and physical rooms. Configure these once, then
+          add subjects and teachers.</InfoTip></h4>
       </div>
 
       {!readOnly && (
@@ -794,7 +789,7 @@ function SetupSection({ schoolId, periods, grades, onPeriodsSaved, gradeDayLimit
         </div>
         {onSaveGradeDayLimits && (
           <div className="p-4">
-            <h5 className="mb-3 text-sm font-medium text-slate-700">Shorter days for some grades</h5>
+            <h5 className="mb-3 flex items-center gap-1.5 text-sm font-medium text-slate-700">Shorter days for some grades<InfoTip label="Shorter days for some grades">{GRADE_DAY_LIMITS_INFO}</InfoTip></h5>
             <GradeDayLimitsPanel
               grades={grades}
               limits={gradeDayLimits}
@@ -806,7 +801,7 @@ function SetupSection({ schoolId, periods, grades, onPeriodsSaved, gradeDayLimit
         )}
         {onSaveFixedPeriods && (
           <div className="p-4">
-            <h5 className="mb-3 text-sm font-medium text-slate-700">Fixed periods for some grades</h5>
+            <h5 className="mb-3 flex items-center gap-1.5 text-sm font-medium text-slate-700">Fixed periods for some grades<InfoTip label="Fixed periods for some grades">{FIXED_PERIODS_INFO}</InfoTip></h5>
             <FixedPeriodsPanel
               grades={grades}
               subjects={subjects}
@@ -1027,10 +1022,7 @@ function PlanSection({
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h4 className="text-base font-medium">This section's plan</h4>
-          <p className="mt-1 text-sm text-slate-500">
-            How many periods/week this section needs of each subject, and who teaches it here.
-          </p>
+          <h4 className="flex items-center gap-1.5 text-base font-medium">This section's plan<InfoTip label="This section's plan">How many periods/week this section needs of each subject, and who teaches it here.</InfoTip></h4>
         </div>
         {!readOnly && (
           <button

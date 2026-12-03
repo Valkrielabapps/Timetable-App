@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import SearchableSelect from './SearchableSelect'
 import { CATEGORIES, categoryLabel } from '../substitutionSummary'
+import InfoTip from './InfoTip'
 
 /**
  * Settings > School categories: which part of the school each grade is in,
@@ -53,11 +54,8 @@ export default function GradeCategoriesSection({ schoolId, isAdmin }) {
 
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-6">
-      <h3 className="text-base font-semibold">School categories</h3>
-      <p className="mt-1 text-sm text-slate-500">
-        Which part of the school each grade is in. Substitutions can be arranged and shared a part at a time,
-        and suggested substitutes come from the same part first.
-      </p>
+      <h3 className="flex items-center gap-1.5 text-base font-semibold">School categories<InfoTip label="School categories">Which part of the school each grade is in. Substitutions can be arranged and shared a part at a time,
+        and suggested substitutes come from the same part first.</InfoTip></h3>
       {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
       {grades == null ? (
         !error && <p className="mt-4 text-sm text-slate-500">Loading…</p>

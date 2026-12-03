@@ -8,6 +8,7 @@ import {
   CATEGORIES, WHOLE_SCHOOL, categoryLabel, formatDate, todayIso, weekdayOf,
 } from '../substitutionSummary'
 import { pickVersions } from '../lib/versions'
+import InfoTip from './InfoTip'
 
 /**
  * Arranging cover for the teachers who are away on a given date.
@@ -454,8 +455,7 @@ export default function SubstitutionsTab({ schoolId, teachers, classGroups, read
             </div>
 
             <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
-              <h3 className="text-lg font-semibold text-gray-800 mb-1">2. Which part of the school?</h3>
-              <p className="mb-3 text-xs text-gray-500">Grades are grouped in Settings &gt; School categories.</p>
+              <h3 className="flex items-center gap-1.5 text-lg font-semibold text-gray-800 mb-3">2. Which part of the school?<InfoTip label="2. Which part of the school?">Grades are grouped in Settings &gt; School categories.</InfoTip></h3>
               <div role="radiogroup" aria-label="Part of the school" className="flex flex-wrap gap-2">
                 {partsChoice.map(c => (
                   <button
@@ -477,10 +477,7 @@ export default function SubstitutionsTab({ schoolId, teachers, classGroups, read
 
             {category && date && (
               <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
-                <h3 className="text-lg font-semibold text-gray-800 mb-1">3. Absent Teachers</h3>
-                <p className="mb-3 text-xs text-gray-500">
-                  Teachers with lessons in {categoryLabel(category).toLowerCase()} on {formatDate(date).split(',')[0]}.
-                </p>
+                <h3 className="flex items-center gap-1.5 text-lg font-semibold text-gray-800 mb-3">3. Absent Teachers<InfoTip label="3. Absent Teachers">Teachers with lessons in {categoryLabel(category).toLowerCase()} on {formatDate(date).split(',')[0]}.</InfoTip></h3>
                 {teachersWithLessons.length === 0 ? (
                   <p className="text-gray-500 text-sm">Nobody has lessons here that day.</p>
                 ) : (

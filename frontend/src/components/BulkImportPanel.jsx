@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { reportImport } from '../lib/samBus'
 import AskSamButton from './AskSamButton'
+import InfoTip from './InfoTip'
 
 const RESOURCES = {
   subjects: {
@@ -127,11 +128,13 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
 
   return (
     <div className="rounded-lg border border-slate-200 p-4">
-      <h3 className="text-sm font-medium">Bulk import {meta.label.toLowerCase()}</h3>
-      <p className="mt-1 text-xs text-slate-500">
-        {meta.smart ?? 'Upload a CSV or Excel file to add or update many at once instead of one at a time.'}
-      </p>
-      {meta.note && <p className="mt-1 text-xs text-slate-500">{meta.note}</p>}
+      <h3 className="flex items-center gap-1.5 text-sm font-medium">
+        Bulk import {meta.label.toLowerCase()}
+        <InfoTip label={`Bulk import ${meta.label.toLowerCase()}`}>
+          {meta.smart ?? 'Upload a CSV or Excel file to add or update many at once instead of one at a time.'}
+          {meta.note && <span className="mt-1.5 block">{meta.note}</span>}
+        </InfoTip>
+      </h3>
 
       <form onSubmit={handleUpload} className="mt-3 flex flex-wrap items-center gap-2">
         {/* The native file input renders as plain text in some browsers,
