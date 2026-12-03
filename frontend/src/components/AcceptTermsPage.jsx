@@ -10,11 +10,17 @@ import terms from '../legal/terms-of-service.md?raw'
  * until they agree or sign out. The backend records each acceptance with the
  * time, IP address and browser.
  */
+// What each new version changed, for people who accepted an earlier one.
+const WHAT_CHANGED = {
+  '2026-11-30': 'the Privacy Policy now explains Sam, the in-app assistant, and what it sends to our AI provider (section 4.1). The Terms themselves are unchanged.',
+}
+
 export default function AcceptTermsPage({ user, onAccepted, onSignOut }) {
   const [agreed, setAgreed] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
   const updated = user.terms_version && user.has_accepted_before
+  const changed = updated ? WHAT_CHANGED[user.terms_version] : null
 
   async function accept() {
     setSaving(true)
@@ -40,6 +46,7 @@ export default function AcceptTermsPage({ user, onAccepted, onSignOut }) {
           <p className="mt-1 text-sm text-slate-600">
             Please read and accept the Rivelle Terms of Service and Privacy Policy to use the app.
           </p>
+          {changed && <p className="mt-2 rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-700">What changed: {changed}</p>}
         </header>
 
         <div

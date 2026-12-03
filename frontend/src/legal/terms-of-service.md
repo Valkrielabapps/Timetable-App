@@ -2,7 +2,7 @@
 
 # Terms of Service
 
-**Version 2026-11-09 · Effective date: 9 November 2026**
+**Version 2026-11-30 · Effective date: 9 November 2026** (Privacy Policy updated 30 November 2026)
 
 These Terms of Service ("**Terms**") govern your access to and use of Rivelle (the "**Service**"), provided by Arpith David Ratnaraj, sole proprietor, trading as Rivelle ("**we**", "**us**", "**our**"). They form a binding agreement between us and you, the person using the Service, and, where you use it for a school, college or other institution, that institution as well (together "**you**").
 

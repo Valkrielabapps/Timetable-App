@@ -39,4 +39,9 @@ describe('accepting the terms after signing in', () => {
     fireEvent.click(screen.getByRole('button', { name: 'I agree, continue' }))
     expect(await screen.findByText(/Reload the page/)).toBeInTheDocument()
   })
+  it('says what changed in this version', () => {
+    render(<AcceptTermsPage user={{ ...USER, terms_version: '2026-11-30', has_accepted_before: true }}
+      onAccepted={() => {}} onSignOut={() => {}} />)
+    expect(screen.getByText(/What changed: the Privacy Policy now explains Sam/)).toBeInTheDocument()
+  })
 })

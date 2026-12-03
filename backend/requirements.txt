@@ -37,4 +37,8 @@ reportlab==4.2.5
 # list saved as PDF) in seconds and exactly, so only scans and photos need
 # the AI - see smart_import.pdf_tables. Approved 2026-11-20.
 pdfplumber==0.11.10
+# Reads old Excel files (.xls), merged cells included - see
+# smart_import._xls_sheets. Without it an .xls gets a "save as .xlsx"
+# message. Approved 2026-12-03.
+xlrd==2.0.2
 cashfree-pg==6.0.1

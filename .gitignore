@@ -12,3 +12,6 @@ school-imports/real/
 school-imports/public/
 school-imports/generated/
 school-imports/scores/
+
+# Office lock files (open Word/Excel documents)
+~$*
