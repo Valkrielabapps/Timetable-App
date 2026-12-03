@@ -119,6 +119,28 @@ describe('filling in every class from the allotment sheet', () => {
     expect(onDone).toHaveBeenCalled()
   })
 
+  it('shows who had which days of a shared subject, asks how to keep it, and says how many rules it made', async () => {
+    const preview = { ...PREVIEW, checks: [], skipped: [], new_subjects: [], from_timetable: true,
+      plan: { people: {}, tables: [{ id: 't0', label: 'Class IV A', grade: 'Grade 4', sections: ['A'], items: [
+        { id: 't0.0', raw: 'C.T', periods: 5, teachers: ['Subha', 'Deepa'],
+          split: [{ name: 'Subha', periods: 3, days: [0, 1, 4] }, { name: 'Deepa', periods: 2, days: [2, 3] }] }] }] },
+      questions: [{ id: 'splits:all', text: 'Last year 1 subject was shared between teachers in a class.',
+        details: ['C.T in Class IV A: Subha 3 (Mon, Tue, Fri), Deepa 2 (Wed, Thu)'],
+        options: [{ key: 'keep', label: 'Keep it' }, { key: 'counts', label: 'Keep only how many' }, { key: 'share', label: 'Either' }],
+        suggested: 'keep', note: 'Kept as rules you can see and change on the Constraints page.' }] }
+    api.classPlanPreview.mockResolvedValue(preview)
+    api.classPlanCommit.mockResolvedValue({ sections: [], subjects: [], teachers: [], requirements: 1, blocks: 0, periods: 0, rules: 2 })
+    render(<ClassPlanImport schoolId={1} file={new File(['x'], 'last year.xlsx')} />)
+    await screen.findByText(/We found plans for/)
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByText('C.T in Class IV A: Subha 3 (Mon, Tue, Fri), Deepa 2 (Wed, Thu)')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Use the suggested answers' }))
+    expect(screen.getByText(/C.T · 5 · Subha 3 \(Mon, Tue, Fri\), Deepa 2 \(Wed, Thu\)/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Fill in the plans' }))
+    await waitFor(() => expect(api.classPlanCommit).toHaveBeenCalledWith(1, preview.plan, { 'splits:all': 'keep' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('2 rules keeping who teaches when')
+  })
+
   it('says why a file can’t be used', async () => {
     api.classPlanPreview.mockRejectedValue(new Error('Couldn’t find a table for each class in this file.'))
     render(<ClassPlanImport schoolId={1} file={new File(['x'], 'staff.csv')} />)

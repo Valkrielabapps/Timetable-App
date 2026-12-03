@@ -305,6 +305,73 @@ def _timetable_part(reading: dict, out_tables: list[dict], subject_names: list[s
     return {"blocks": blocks, "fixed": fixed, "lessons": lessons, "view": reading.get("view"), "same_names": same}
 
 
+_SHORT_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def _who_when(split: dict) -> str:
+    """"Subha 3 (Mon, Tue, Fri), Deepa 2 (Wed, Thu)"."""
+    return ", ".join(f"{t['name']} {t['periods']} ({', '.join(_SHORT_DAYS[d] for d in t['days'])})"
+                     for t in split["teachers"])
+
+
+def _teacher_splits(reading: dict, out_tables: list[dict], use_blocks: bool, questions: list[dict]) -> list[dict]:
+    """A subject two or more teachers took turns at in one section last year
+    (C.T in IV A: Subha on Mon, Tue and Fri, Deepa on Wed and Thu). The plan
+    alone would say "shared" and lose who had which days, so it is shown and
+    asked about: keep each teacher's days (or, where they shared days, how
+    many periods each had), keep only the numbers, or share freely.
+    Lessons two teachers took together (team teaching) aren't a split."""
+    from itertools import combinations
+
+    taken = {(lab, d, p) for b in (reading.get("blocks") or []) for lab in b["sections"]
+             for d, p in b["slots"]} if use_blocks else set()
+    item_by = {(t["label"], it["raw"]): it for t in out_tables for it in t["items"]}
+    out = []
+    for sec in reading.get("sections") or []:
+        per: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+        together = set()
+        for l in sec["lessons"]:
+            if (sec["label"], l["day"], l["period"]) in taken:
+                continue
+            ts = l.get("teachers") or []
+            if len(ts) > 1:
+                together.add(l["subject"])
+            elif ts:
+                per[l["subject"]][ts[0]].append((l["day"], l["period"]))
+        for code, by_t in per.items():
+            it = item_by.get((sec["label"], code))
+            if code in together or len(by_t) < 2 or not it or len(it["subjects"]) != 1 or it.get("q"):
+                continue
+            if any(_key(t) in _CLASS_TEACHER for t in by_t):
+                continue
+            days = {t: sorted({d for d, _ in slots}) for t, slots in by_t.items()}
+            by_days = all(not set(days[a]) & set(days[b]) for a, b in combinations(days, 2))
+            split = {"label": sec["label"], "raw": code, "subject": it["subjects"][0], "by_days": by_days,
+                     "teachers": [{"name": t, "periods": len(slots), "days": days[t]}
+                                  for t, slots in sorted(by_t.items(), key=lambda x: (-len(x[1]), x[0]))]}
+            it["split"] = split["teachers"]
+            out.append(split)
+    if out:
+        ex = out[0]
+        questions.append({
+            "id": "splits:all",
+            "text": f"Last year {len(out)} {'subject was' if len(out) == 1 else 'subjects were'} shared between teachers "
+                    f"in a class, like {ex['raw']} in {ex['label']}: {_who_when(ex)}. "
+                    "How should the new timetable keep that?",
+            "options": [
+                {"key": "keep", "label": "Keep it: each teacher on the same days (where they shared days, the same "
+                                         "number of periods each)"},
+                {"key": "counts", "label": "Keep only how many periods each teacher has, on any day"},
+                {"key": "share", "label": "Either teacher can take any of the periods"},
+            ],
+            "suggested": "keep",
+            "details": [f"{x['raw']} in {x['label']}: {_who_when(x)}" for x in out[:30]]
+            + ([f"…and {len(out) - 30} more"] if len(out) > 30 else []),
+            "note": "Kept as rules you can see and change on the Constraints page.",
+        })
+    return out
+
+
 def _found_summary(part: dict | None, week: dict | None) -> list[str]:
     """One line per thing read from last year's timetable, for the preview."""
     out = []
@@ -514,6 +581,7 @@ def build_preview(db: Session, school_id: int, filename: str, content: bytes,
             "suggested": "replace",
         })
 
+    splits = _teacher_splits(reading, out_tables, use_blocks, questions) if reading else []
     questions += _short_code_questions(new_subjects, out_tables, subject_names)
     timetable_part = _timetable_part(reading, out_tables, subject_names, s["grades"], known_forms["subject"],
                                      questions) if reading else None
@@ -551,7 +619,8 @@ def build_preview(db: Session, school_id: int, filename: str, content: bytes,
     # hasn't set one up yet.
     week = file_week if file_week and not s["lessons"] else None
     plan = sign_plan(school_id, {"tables": out_tables, "people": people, "ask_existing": bool(existing_with_plan),
-                                 "week": week, "staff": staff_listed, "timetable": timetable_part})
+                                 "week": week, "staff": staff_listed, "timetable": timetable_part,
+                                 "splits": splits})
     return {
         "sheet": title,
         "plan": plan,
@@ -874,11 +943,76 @@ def _commit(db: Session, school_id: int, plan: dict, answers: dict) -> dict:
                                          name=" / ".join(subs)[:60], periods_per_week=periods, options=options))
                     created["blocks"] += 1
             db.flush()
+    if plan.get("splits"):
+        how = _answer(answers, "splits:all", ("keep", "counts", "share"))
+        if how in ("keep", "counts"):
+            _split_rules(db, school_id, plan["splits"], how, created, subject, teacher, group_of_label, who_for)
     part = plan.get("timetable") or {}
     if part:
         _commit_timetable_part(db, school_id, plan, part, answers, created, subject, teacher, qualify,
                                group_of_label, who_for)
     return created
+
+
+def _split_rules(db, school_id, splits, how, created, subject, teacher, group_of_label, who_for) -> None:
+    """Who took which days of a shared subject, kept as rules: "No C.T for
+    Grade 4 - A with Deepa on Monday, Tuesday or Friday", or, where the
+    teachers shared days or only the numbers are kept, "Subha teaches C.T in
+    Grade 4 - A exactly 3 periods a week"."""
+    from app.models.school import Constraint
+    from app.services.constraint_ir import rule_from_dict, rule_to_dict
+    from app.services.constraint_ir_english import render
+    from app.services.solver import _class_group_label
+
+    days_open = sorted({p.day_of_week for p in db.query(Period).filter(Period.school_id == school_id)
+                        if not p.is_break})
+    have = [c.parameters for c in db.query(Constraint).filter(Constraint.school_id == school_id,
+                                                              Constraint.type == "ir")]
+    created.setdefault("rules", 0)
+    # Kept off the same days in the same section for several subjects (C.T
+    # and H.W): one rule naming them all.
+    day_bans: dict[tuple, dict] = {}
+    rules: list[dict] = []
+    for sp in splits:
+        g = group_of_label.get(sp.get("label") or "")
+        if g is None:
+            continue
+        sub = subject(str(sp.get("subject") or ""))
+        people = []
+        for t in sp.get("teachers") or []:
+            who = teacher(who_for(str(t.get("name") or ""), sp.get("raw") or "", sp.get("label") or ""))
+            if isinstance(who, Teacher):
+                people.append((who, int(t.get("periods") or 0), [int(d) for d in t.get("days") or []]))
+        if len({w.id for w, _, _ in people}) < 2:
+            continue   # one of them taken off the list, or left without a teacher: nothing to keep apart
+        for who, n, days in people:
+            sel = {"teachers": [who.name], "subjects": [sub.name], "class_groups": [_class_group_label(g)]}
+            if how == "keep" and sp.get("by_days"):
+                other = [d for d in days_open if d not in days]
+                if not other:
+                    continue
+                key = (g.id, who.id, tuple(other))
+                if key in day_bans:
+                    if sub.name not in day_bans[key]["selector"]["subjects"]:
+                        day_bans[key]["selector"]["subjects"].append(sub.name)
+                    continue
+                data = {"form": "count", "scope": [], "selector": {**sel, "days": other}, "relation": "==",
+                        "value": 0, "strength": "required"}
+                day_bans[key] = data
+            else:
+                data = {"form": "count", "scope": [], "selector": sel, "relation": "==", "value": n,
+                        "strength": "required"}
+            rules.append(data)
+    for data in rules:
+        rule = rule_from_dict(data)
+        params = rule_to_dict(rule)
+        if params in have:
+            continue
+        have.append(params)
+        db.add(Constraint(school_id=school_id, type="ir", parameters=params, is_hard=True, weight=1,
+                          description=render(rule), source_text="From last year's timetable", parsed_by="import"))
+        created["rules"] += 1
+    db.flush()
 
 
 def _commit_timetable_part(db, school_id, plan, part, answers, created, subject, teacher, qualify,

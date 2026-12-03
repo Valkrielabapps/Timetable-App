@@ -156,7 +156,8 @@ export default function ClassPlanImport({
           {result.subjects.length > 0 && `, ${result.subjects.length} new subjects`}
           {result.teachers.length > 0 && `, ${result.teachers.length} new teachers`}
           {result.periods > 0 && `, and your week (${result.periods} periods)`}
-          {result.fixed > 0 && `, ${result.fixed} fixed periods`}.
+          {result.fixed > 0 && `, ${result.fixed} fixed periods`}
+          {result.rules > 0 && `, ${result.rules} rules keeping who teaches when (on the Constraints page)`}.
           {result.kept_as_version && (
             <>
               {' '}Last year’s timetable is kept as Version {result.kept_as_version.version} ({result.kept_as_version.lessons}{' '}
@@ -418,7 +419,12 @@ function StepBody({ step, preview, answers, setAnswers, removed = [], setRemoved
     return (
       <fieldset>
         <legend className="font-medium text-slate-800">{q.text}</legend>
-        {q.note && <p className="mt-0.5 text-xs text-slate-500">{q.note}</p>}
+        {q.details?.length > 0 && (
+          <ul className="mt-1.5 max-h-40 list-disc overflow-y-auto pl-4 text-xs text-slate-600">
+            {q.details.map((d) => <li key={d}>{d}</li>)}
+          </ul>
+        )}
+        {q.note && <p className="mt-1 text-xs text-slate-500">{q.note}</p>}
         <div className="mt-2 flex flex-col gap-1.5">
           {q.options.map((o) => (
             <label key={o.key} className={`flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-slate-700 ${
@@ -460,7 +466,12 @@ function StepBody({ step, preview, answers, setAnswers, removed = [], setRemoved
               </p>
               <ul className="text-xs text-slate-600">
                 {t.items.map((it) => (
-                  <li key={it.id}>{it.raw} · {it.periods} · {it.teachers.join(' / ') || 'no teacher'}</li>
+                  <li key={it.id}>
+                    {it.raw} · {it.periods} ·{' '}
+                    {it.split
+                      ? it.split.map((x) => `${x.name} ${x.periods} (${x.days.map((d) => DAY_NAMES[d]).join(', ')})`).join(', ')
+                      : it.teachers.join(' / ') || 'no teacher'}
+                  </li>
                 ))}
               </ul>
             </div>
