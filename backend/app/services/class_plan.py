@@ -69,9 +69,11 @@ def _grade_and_rest(label: str) -> tuple[str | None, str]:
     m = re.match(r"([ivx]{1,4})\b", rest, re.I)
     if m and m.group(1).lower() in _ROMAN:
         return str(_ROMAN[m.group(1).lower()]), rest[m.end():]
-    m = re.match(r"([a-z][a-z\- ]{0,9}?)(?=$|[\s\-(:,])", rest, re.I)
-    if m and _key(m.group(1)) in _EARLY:
-        return _EARLY[_key(m.group(1))], rest[m.end():]
+    # The years before Class 1: "LKG", "Pre-KG", "PP1", "Play Group".
+    for m in re.finditer(r"(?=$|[\s\-(:,])", rest[:14]):
+        head = rest[:m.start()]
+        if head and _key(head) in _EARLY:
+            return _EARLY[_key(head)], rest[m.start():]
     return None, rest
 
 
@@ -306,6 +308,7 @@ def _timetable_part(reading: dict, out_tables: list[dict], subject_names: list[s
 
 
 _SHORT_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+_DAY_FULL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
 def _who_when(split: dict) -> str:
@@ -375,6 +378,10 @@ def _teacher_splits(reading: dict, out_tables: list[dict], use_blocks: bool, que
 def _found_summary(part: dict | None, week: dict | None) -> list[str]:
     """One line per thing read from last year's timetable, for the preview."""
     out = []
+    if week and week.get("cycle"):
+        n = len(week.get("days") or [])
+        out.append(f"Numbered days (Day 1 to Day {n}), read as Monday to {_DAY_FULL[n - 1] if n else 'Friday'}: "
+                   "the new timetable uses weekdays, so Day 1 is Monday")
     if week and week.get("bell_times"):
         times = [v for _, v in sorted(((int(k), v) for k, v in week["bell_times"].items()))]
         out.append(f"Bell times: {times[0]} to {times[-1]}, {len(times)} periods")

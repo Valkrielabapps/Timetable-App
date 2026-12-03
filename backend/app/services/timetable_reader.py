@@ -52,6 +52,10 @@ _CLASS_TEACHER = re.compile(r"(?:class\s*teacher|teacher'?s?\s*name|tr'?s\s*name
 
 # ------------------------------------------------------------ small readers
 
+# "Day 1" ... "Day 6": a cycle of numbered days, read as Monday onwards.
+_CYCLE = re.compile(r"^\s*day\s*[-.]?\s*\d\s*$", re.I)
+
+
 def day_of(text) -> int | None:
     """"Monday", "MON", "Tues", "Th", "Frid", "Day 2" -> 0..6."""
     t = str(text or "").strip().lower()
@@ -93,20 +97,90 @@ def break_name(text) -> str | None:
     return re.sub(r"\s+", " ", m.group(1)).title() if m else None
 
 
-def section_of(text: str) -> tuple[str, str] | None:
-    """The last section named in a line: "VII A", "7-A", "Class 7 A", "Grade
-    7 - A", "Std VII A", "CLASS – VII - A". A class with no letter ("Class 7")
-    is section A."""
+# Sections past H ("X K"), leaving out I, V and X, which are Roman numerals.
+_WIDE_SECTION = re.compile(rf"(?<![\w.'’]){_GRADE}\s*[-–]?\s*([A-HJ-UWYZ])\b")
+# The years before Class 1, however they're written: LKG, L.K.G, UKG, KG,
+# Pre-KG, Nursery, PP1, PP2, Prep, Play Group.
+_EARLY = re.compile(r"\b(L\.?\s?K\.?\s?G|U\.?\s?K\.?\s?G|PRE[\s-]?K\.?G|K\.?G|NURSERY|PP\s?-?\s?[12]|PREP|"
+                    r"PLAY\s?GROUP)\.?(?![A-Za-z])", re.I)
+_EARLY_NAMES = {"lkg": "LKG", "ukg": "UKG", "prekg": "Pre-KG", "kg": "KG", "nursery": "Nursery", "pp1": "PP1",
+                "pp2": "PP2", "prep": "Prep", "playgroup": "Play Group"}
+# A section named by a word: "VI Rose", "Class 6 Lotus", "XI Science", "XI-Commerce".
+# The numeral stands alone ("MR.IMRAN" and "IYER" are names, not Class I) and
+# a space or dash parts it from the word.
+_WORD_SECTION = re.compile(rf"(\b(?:class|grade|std\.?|standard)\s*[-–:]?\s*)?(?<![\w.'’]){_GRADE}"
+                           r"(?:\s+|\s*[-–]\s*|\s*\(\s*)([A-Z][A-Za-z]{2,14})\b\)?")
+_EARLY_SECTION = re.compile(r"\s*[-–]?\s*(?:([A-Z])\b|\(?([A-Z][A-Za-z]{2,14})\b\)?)")
+_STREAM_WORDS = {"science", "sci", "commerce", "comm", "com", "humanities", "hum", "arts", "art", "bio", "biology",
+                 "maths", "math", "pcm", "pcb", "cs", "neet", "jee", "cuet", "iit", "foundation", "vocational"}
+_NOT_SECTION = {"period", "periods", "class", "classes", "teacher", "teachers", "name", "names", "day", "days",
+                "time", "table", "timetable", "std", "standard", "section", "sections", "sec", "and", "the",
+                "floor", "block", "room", "wing", "term", "week", "weekly", "total", "subject", "subjects",
+                "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "mon", "tue",
+                "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun", "to", "upto", "only", "all", "with",
+                "boys", "girls", "free", "break", "lunch", "recess", "interval", "assembly", "timings", "time"}
+
+
+def _word_ok(word: str, keyword: bool, text: str) -> bool:
+    from app.services.smart_import import _subjectish
+
+    w = word.lower()
+    if w in _STREAM_WORDS:
+        return True
+    if w in _NOT_SECTION or w in _DAYS or _subjectish(word):
+        return False
+    # A name like Rose or Lotus: only where the line is a class's heading,
+    # not any sentence that happens to have a numeral and a word in it.
+    return keyword or len((text or "").strip()) <= 30
+
+
+def _section_match(text: str) -> tuple[str, str, int, int] | None:
+    """(grade, section, start, end) of the last section a line names."""
     from app.services.smart_import import _SECTION_OF
 
-    found = list(_SECTION_OF.finditer(text or ""))
+    t = text or ""
+    found = list(_SECTION_OF.finditer(t)) or list(_WIDE_SECTION.finditer(t))
     if found:
         m = found[-1]
-        return m.group(1).upper(), m.group(2).upper()
-    m = re.search(rf"\b(?:class|grade|std\.?|standard)\s*[-–:]?\s*{_GRADE}\b(?!\s*[-–]?\s*\d)", text or "", re.I)
+        return m.group(1).upper(), m.group(2).upper(), m.start(), m.end()
+    for m in reversed(list(_EARLY.finditer(t))):
+        grade = _EARLY_NAMES.get(re.sub(r"[^a-z0-9]", "", m.group(1).lower()))
+        if not grade:
+            continue
+        after = _EARLY_SECTION.match(t, m.end())
+        if after and after.group(1):
+            return grade, after.group(1).upper(), m.start(), after.end()
+        if after and after.group(2) and _word_ok(after.group(2), True, t):
+            return grade, after.group(2).title(), m.start(), after.end()
+        return grade, "A", m.start(), m.end()
+    heading = bool(_CLASS_TEACHER.search(t))
+    for m in reversed(list(_WORD_SECTION.finditer(t))):
+        if _word_ok(m.group(3), bool(m.group(1)) or heading, t):
+            return m.group(2).upper(), m.group(3) if not m.group(3).isupper() else m.group(3).title(), \
+                m.start(2), m.end()
+    m = re.search(rf"\b(?:class|grade|std\.?|standard)\s*[-–:]?\s*{_GRADE}\b(?!\s*[-–]?\s*\d)", t, re.I)
     if m:
-        return m.group(1).upper(), "A"
+        return m.group(1).upper(), "A", m.start(), m.end()
     return None
+
+
+def section_of(text: str) -> tuple[str, str] | None:
+    """The last section named in a line: "VII A", "7-A", "Class 7 A", "Grade
+    7 - A", "Std VII A", "CLASS – VII - A", "X K"; the years before Class 1
+    ("LKG A", "UKG", "Nursery"); a section named by a word ("VI Rose", "XI
+    Science"). A class with no letter ("Class 7", "UKG") is section A."""
+    m = _section_match(text)
+    return (m[0], m[1]) if m else None
+
+
+def strip_section(text: str) -> str:
+    """The line without the section it names ("MRS.SUBHA  VI Rose" -> "MRS.SUBHA")."""
+    for _ in range(3):
+        m = _section_match(text)
+        if not m:
+            break
+        text = text[:m[2]] + " " + text[m[3]:]
+    return text
 
 
 def grade_number(token: str) -> int | None:
@@ -233,7 +307,7 @@ def _days_down(rows, h, cols) -> dict | None:
             if before:
                 breaks.append({"after": max(before), "name": name})
     return {"cells": cells, "days": days, "bells": bells, "breaks": breaks, "end": j,
-            "corner": _cell(rows[h], label)}
+            "corner": _cell(rows[h], label), "cycle": all(_CYCLE.match(_cell(r, label)) for r in day_rows)}
 
 
 def _days_across(rows, h, days_at) -> dict | None:
@@ -282,7 +356,7 @@ def _days_across(rows, h, days_at) -> dict | None:
     if n < 3 or len(cells) < 4:
         return None
     return {"cells": cells, "days": set(days_at.values()), "bells": bells, "breaks": breaks, "end": j,
-            "corner": _cell(rows[h], label)}
+            "corner": _cell(rows[h], label), "cycle": all(_CYCLE.match(_cell(rows[h], c)) for c in days_at)}
 
 
 def _master(rows, h, days_at) -> list[dict] | None:
@@ -372,7 +446,7 @@ def _is_teacher_grid(g: dict) -> bool:
 
 
 def _class_teacher(lines: list[str]) -> str:
-    from app.services.smart_import import _SECTION_OF, _TITLED
+    from app.services.smart_import import _TITLED
 
     for ln in lines:
         m = _CLASS_TEACHER.search(ln)
@@ -381,7 +455,7 @@ def _class_teacher(lines: list[str]) -> str:
         rest = m.group(1)
         t = _TITLED.search(rest)
         name = t.group(1) if t else rest
-        name = _SECTION_OF.sub(" ", name)
+        name = strip_section(name)
         name = re.sub(r"\s+", " ", re.sub(r"[-–:]+", " ", name)).strip(" .-:")
         if name and len(name) <= 40:
             return name
@@ -499,6 +573,9 @@ def read_timetable(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] 
     if not tables or not any(t.get("lessons") for t in tables):
         return None
 
+    if grids and all(g.get("cycle") for g in grids):
+        for t in tables:
+            t["week"] = {**(t.get("week") or {}), "cycle": True}
     sections = [{"label": t["label"], "class_teacher": t.get("class_teacher") or "",
                  "lessons": t.get("lessons") or []} for t in tables]
     week = dict(tables[0].get("week") or {})

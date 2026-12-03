@@ -184,6 +184,36 @@ def _mark_merges(rows: list[list], ranges) -> list[list]:
     return rows
 
 
+def _xls_sheets(content: bytes, kind: str) -> list[tuple[str, list[list[str]]]]:
+    """An old Excel file (.xls), read with xlrd where the server has it;
+    otherwise the school is told how to save it as .xlsx."""
+    try:
+        import xlrd
+    except ImportError:
+        raise ValueError("That's an old Excel file (.xls). In Excel: File > Save As > Excel Workbook (.xlsx), "
+                         "then upload that.") from None
+    try:
+        book = xlrd.open_workbook(file_contents=content, formatting_info=kind == "timetable", on_demand=True)
+    except Exception:  # noqa: BLE001 - a broken or misnamed file
+        raise ValueError("That file isn't a valid Excel file. Save it again as an Excel Workbook (.xlsx) and "
+                         "upload that.") from None
+    sheets = []
+    for sh in book.sheets():
+        def text(v, kind_):
+            if v in (None, ""):
+                return ""
+            if kind_ == xlrd.XL_CELL_NUMBER and float(v).is_integer():
+                return str(int(v))
+            return str(v)
+        rows = capped([[text(sh.cell_value(r, c), sh.cell_type(r, c)) for c in range(sh.ncols)]
+                       for r in range(sh.nrows)])
+        if kind == "timetable":
+            # xlrd gives merges as (first row, last row + 1, first col, last col + 1).
+            rows = _mark_merges(rows, [(r0, c0, r1 - 1, c1 - 1) for r0, r1, c0, c1 in sh.merged_cells[:5000]])
+        sheets.append((sh.name, rows))
+    return sheets
+
+
 def read_sheets(filename: str, content: bytes, kind: str = "teachers") -> list[tuple[str, list[list[str]]]]:
     """Every sheet (one for a CSV; each table of a Word document) as rows
     of cell text. Blank rows kept, so a row's position is the one the school
@@ -202,6 +232,8 @@ def read_sheets(filename: str, content: bytes, kind: str = "teachers") -> list[t
         if kind == "timetable":
             merges = _xlsx_merges(content)
             sheets = [(t, _mark_merges(rows, merges.get(t, []))) for t, rows in sheets]
+    elif lower.endswith(".xls"):
+        sheets = _xls_sheets(content, kind)
     elif lower.endswith(".docx"):
         sheets = docx_sheets(content, kind)
     elif lower.endswith(".doc"):
@@ -215,7 +247,7 @@ def read_sheets(filename: str, content: bytes, kind: str = "teachers") -> list[t
     elif needs_ai_reading(filename):
         sheets = transcribe(filename, content)
     else:
-        raise ValueError("Upload the list as an Excel sheet (.xlsx), a CSV, a Word document (.docx), a PDF "
+        raise ValueError("Upload the list as an Excel sheet (.xlsx or .xls), a CSV, a Word document (.docx), a PDF "
                          "or a photo.")
     out = []
     for title, rows in sheets:

@@ -103,7 +103,7 @@ export default function ClassPlanImport({
           <input
             type="file"
             id={inputId}
-            accept=".xlsx,.csv,.docx,.pdf,.png,.jpg,.jpeg,.webp"
+            accept=".xlsx,.xls,.csv,.docx,.pdf,.png,.jpg,.jpeg,.webp"
             className="sr-only"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           />
@@ -116,7 +116,7 @@ export default function ClassPlanImport({
               <input
                 type="file"
                 id={`${inputId}-staff`}
-                accept=".xlsx,.csv,.docx,.pdf,.png,.jpg,.jpeg,.webp"
+                accept=".xlsx,.xls,.csv,.docx,.pdf,.png,.jpg,.jpeg,.webp"
                 className="sr-only"
                 onChange={(e) => setStaffFile(e.target.files?.[0] ?? null)}
               />
