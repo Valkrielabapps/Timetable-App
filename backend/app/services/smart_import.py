@@ -109,10 +109,86 @@ def _strip_number(key: str) -> str:
     return re.sub(r"\d+$", "", key)
 
 
+class MergedCell(str):
+    """A cell covered by a merged cell: empty, like Excel shows it, but it
+    knows the text of the cell it's merged with - `dr` rows up and `dc`
+    columns left. Every reader sees an empty cell; the timetable reader
+    (timetable_reader.py) uses the text inside a grid, so a double period
+    merged over periods 5 and 6 counts as two periods, not one. Only made
+    for timetables (read_sheets kind="timetable")."""
+
+    def __new__(cls, text: str, dr: int, dc: int):
+        obj = super().__new__(cls, "")
+        obj.text, obj.dr, obj.dc = str(text or "").strip(), dr, dc
+        return obj
+
+    def strip(self, *args):  # noqa: D401 - stays a MergedCell
+        return self
+
+
+def _xlsx_merges(content: bytes) -> dict[str, list[tuple[int, int, int, int]]]:
+    """{sheet name: [(first row, first col, last row, last col), ...]}, 0-based,
+    read straight from the file - openpyxl's read-only mode doesn't keep them.
+    Text matching only: no XML is expanded."""
+    import html
+    import zipfile
+
+    from openpyxl.utils.cell import range_boundaries
+
+    out: dict[str, list] = {}
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as z:
+            wb = z.read("xl/workbook.xml").decode("utf-8", "replace")
+            rels = z.read("xl/_rels/workbook.xml.rels").decode("utf-8", "replace")
+            target = {}
+            for m in re.finditer(r"<(?:\w+:)?Relationship\b([^>]*)/?>", rels):
+                a = dict(re.findall(r'(\w+)="([^"]*)"', m.group(1)))
+                if a.get("Id") and a.get("Target"):
+                    t = a["Target"].lstrip("/")
+                    target[a["Id"]] = t if t.startswith("xl/") else "xl/" + t
+            for m in re.finditer(r"<(?:\w+:)?sheet\b([^>]*)/?>", wb):
+                a = dict(re.findall(r'([\w:]+)="([^"]*)"', m.group(1)))
+                rid = next((v for k, v in a.items() if k.endswith(":id")), None)
+                path = target.get(rid or "")
+                if not path or "name" not in a:
+                    continue
+                try:
+                    xml = z.read(path)
+                except KeyError:
+                    continue
+                ranges = []
+                for ref in re.findall(rb'<(?:\w+:)?mergeCell\s+ref="([A-Z]+\d+:[A-Z]+\d+)"', xml)[:5000]:
+                    c0, r0, c1, r1 = range_boundaries(ref.decode())
+                    ranges.append((r0 - 1, c0 - 1, r1 - 1, c1 - 1))
+                if ranges:
+                    out[html.unescape(a["name"])] = ranges
+    except Exception:  # noqa: BLE001 - merges are a nicety; the cells still read
+        logger.exception("reading merged cells failed")
+    return out
+
+
+def _mark_merges(rows: list[list], ranges) -> list[list]:
+    for r0, c0, r1, c1 in ranges:
+        if r0 >= len(rows) or (r1 - r0 + 1) * (c1 - c0 + 1) > 400:
+            continue
+        anchor = rows[r0][c0] if c0 < len(rows[r0]) else ""
+        if not str(anchor or "").strip():
+            continue
+        for r in range(r0, min(r1, len(rows) - 1) + 1):
+            row = rows[r]
+            if len(row) <= c1:
+                row.extend([""] * (c1 + 1 - len(row)))
+            for c in range(c0, c1 + 1):
+                if (r, c) != (r0, c0) and not str(row[c] or "").strip():
+                    row[c] = MergedCell(str(anchor), r - r0, c - c0)
+    return rows
+
+
 def read_sheets(filename: str, content: bytes, kind: str = "teachers") -> list[tuple[str, list[list[str]]]]:
     """Every sheet (one for a CSV; each table of a Word document) as rows
     of cell text. Blank rows kept, so a row's position is the one the school
-    sees in Excel."""
+    sees in Excel. For a timetable, the cells a merged cell covers are
+    MergedCells."""
     lower = filename.lower()
     if lower.endswith(".csv"):
         text = content.decode("utf-8-sig", errors="replace")
@@ -123,6 +199,9 @@ def read_sheets(filename: str, content: bytes, kind: str = "teachers") -> list[t
             wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
             sheets = [(ws.title, [["" if c is None else str(c) for c in row]
                                   for row in capped(ws.iter_rows(values_only=True))]) for ws in wb.worksheets]
+        if kind == "timetable":
+            merges = _xlsx_merges(content)
+            sheets = [(t, _mark_merges(rows, merges.get(t, []))) for t, rows in sheets]
     elif lower.endswith(".docx"):
         sheets = docx_sheets(content, kind)
     elif lower.endswith(".doc"):
@@ -140,7 +219,7 @@ def read_sheets(filename: str, content: bytes, kind: str = "teachers") -> list[t
                          "or a photo.")
     out = []
     for title, rows in sheets:
-        rows = [[str(c).strip() for c in r] for r in rows]
+        rows = [[c if isinstance(c, MergedCell) else str(c).strip() for c in r] for r in rows]
         if any(any(c for c in r) for r in rows):
             out.append((title, rows))
     if not out:
@@ -282,7 +361,9 @@ def _text(el) -> str:
     return "\n".join(paras)
 
 
-def _table_rows(tbl) -> list[list[str]]:
+def _table_rows(tbl, merged: bool = False) -> list[list[str]]:
+    """merged: the cells a cell spans across are MergedCells (timetables),
+    not blanks."""
     rows, above = [], []
     for tr in tbl.findall(f"{_W}tr"):
         row = []
@@ -298,7 +379,7 @@ def _table_rows(tbl) -> list[list[str]]:
                 text = above[col]
             row.append(text)
             width = int(span.get(f"{_W}val", "1")) if span is not None else 1
-            row += [""] * (width - 1)
+            row += [MergedCell(text, 0, k) if merged and text else "" for k in range(1, width)]
         rows.append(row)
         above = row
     return rows
@@ -359,7 +440,7 @@ def docx_sheets(content: bytes, kind: str = "teachers") -> list[tuple[str, list[
     above: list[str] = []
     for el in body:
         if el.tag == f"{_W}tbl":
-            rows = capped(_table_rows(el))
+            rows = capped(_table_rows(el, merged=kind == "timetable"))
             if not any(any(c for c in r) for r in rows):
                 continue
             if kind == "timetable":
@@ -1311,6 +1392,9 @@ def _timetable_blocks(rows: list[list[str]]) -> list[dict]:
     blocks, cur, numbers = [], None, {}
     for row in rows:
         cells = [v.strip() if isinstance(v, str) else str(v or "").strip() for v in row]
+        # A lesson merged across periods (a double) is in each of them.
+        cells = [v or (v.text if isinstance(v, MergedCell) and v.dr == 0 and 0 < c - v.dc else "")
+                 for c, v in enumerate(cells)]
         if not any(cells):
             continue
         day = _day_of(cells[0]) if cells[0] else None
@@ -1528,11 +1612,15 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
     # Every cell as (section, subject code, teacher spellings).
     raw = []
     slot_of = []  # (day, period) of each raw cell, in step with raw
+    unread: dict[int, list] = {}  # cells that couldn't be read, per block
     for b in blocks:
         last = {}
         for (day, n), text in sorted(b["cells"].items()):
             subj, who = parts(text)
             if subj == "?":
+                # Two lessons run together ("MAT-LEKAREAD-JENITA"): said, not guessed.
+                unread.setdefault(id(b), []).append({"day": day, "period": n,
+                                                     "text": text if isinstance(text, str) else str(text[0])})
                 continue
             if not subj:
                 if who and is_person(who[0]) and last.get(day):
@@ -1769,7 +1857,7 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
                        "class_teacher": (staff_match(_lk(b["class_teacher"]), None) or display(_lk(b["class_teacher"])))
                        if b["class_teacher"] else "",
                        "week": {"days": days, "periods": periods, "bell_times": bells, "breaks": breaks},
-                       "lessons": lessons})
+                       "lessons": lessons, "unread": unread.get(id(b), [])})
     return tables
 
 

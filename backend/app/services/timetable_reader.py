@@ -120,6 +120,17 @@ def _cell(row: list[str], c: int) -> str:
     return row[c].strip() if c < len(row) and row[c] else ""
 
 
+def _merged(rows: list[list[str]], j: int, c: int, grid_rows, grid_cols) -> str:
+    """The text of the merged cell covering an empty cell of a grid - a
+    double period merged over periods 5 and 6 - when that merged cell starts
+    inside the same grid (rows `grid_rows`, columns `grid_cols`); else ""."""
+    v = rows[j][c] if j < len(rows) and c < len(rows[j]) else ""
+    text = getattr(v, "text", "")
+    if not text:
+        return ""
+    return text if (j - v.dr) in grid_rows and (c - v.dc) in grid_cols else ""
+
+
 def _legend(rows: list[list[str]]) -> dict[str, str]:
     """{code key: "TAM/HIN/SKT"} from legend lines anywhere on the sheet."""
     from app.services.smart_import import _ck
@@ -184,6 +195,7 @@ def _days_down(rows, h, cols) -> dict | None:
     cells: dict[tuple[int, int], str] = {}
     days: set[int] = set()
     day_rows = []
+    day_js: set[int] = set()
     while j < len(rows):
         row = rows[j]
         if _blank(row):
@@ -196,8 +208,9 @@ def _days_down(rows, h, cols) -> dict | None:
             break
         days.add(d)
         day_rows.append(row)
+        day_js.add(j)
         for c, n in cols.items():
-            v = _cell(row, c)
+            v = _cell(row, c) or _merged(rows, j, c, day_js, cols)
             if v:
                 cells[(d, n)] = v
         j += 1
@@ -231,6 +244,7 @@ def _days_across(rows, h, days_at) -> dict | None:
     breaks = []
     n = 0
     j = h + 1
+    period_js: set[int] = set()
     while j < len(rows):
         row = rows[j]
         if _blank(row):
@@ -259,8 +273,9 @@ def _days_across(rows, h, days_at) -> dict | None:
         n = p if p else n + 1
         if t:
             bells[n] = t
+        period_js.add(j)
         for c, d in days_at.items():
-            v = _cell(row, c)
+            v = _cell(row, c) or _merged(rows, j, c, period_js, days_at)
             if v:
                 cells[(d, n)] = v
         j += 1
@@ -296,7 +311,8 @@ def _master(rows, h, days_at) -> list[dict] | None:
             j += 1
             continue
         sec = _cell(row, label)
-        cells = {col_at[c]: _cell(row, c) for c in col_at if _cell(row, c)}
+        cells = {col_at[c]: (_cell(row, c) or _merged(rows, j, c, {j}, col_at)) for c in col_at}
+        cells = {k: v for k, v in cells.items() if v}
         if not section_of(sec) or len(cells) < 4:
             if out:
                 break
@@ -315,7 +331,7 @@ def find_grids(sheets: list[tuple[str, list[list[str]]]]) -> list[dict]:
      "legend": {code key: options}}."""
     grids = []
     for title, rows in sheets:
-        rows = [[("" if v is None else str(v)) for v in r] for r in rows]
+        rows = [[(v if hasattr(v, "dr") else "" if v is None else str(v)) for v in r] for r in rows]
         legend = _legend(rows)
         last_end = 0
         i = 0
@@ -491,7 +507,7 @@ def read_timetable(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] 
            "blocks": blocks, "fixed": find_fixed(sections, week),
            "same_names": same_names(sections, blocks, staff)}
     asked = {n["name"] for n in out["same_names"]}
-    out["checks"] = clashes(sections, out["blocks"], asked) + (
+    out["checks"] = unreadable(tables) + clashes(sections, out["blocks"], asked) + (
         cross_check(sections, from_teachers, staff) if from_teachers and view == "class" else [])
     for t in tables:
         t["block_items"] = _plain_items(t, out["blocks"])
@@ -769,6 +785,21 @@ def find_fixed(sections: list[dict], week: dict) -> list[dict]:
 
 
 _DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def unreadable(tables: list[dict]) -> list[str]:
+    """Cells that couldn't be read (two lessons run together in one), so they
+    were left out of the plan: one line, naming the first few, so the school
+    adds those periods by hand rather than finding them missing later."""
+    cases = [(t["label"], u) for t in tables for u in t.get("unread") or []]
+    if not cases:
+        return []
+    named = "; ".join(f"{lab}, {_DAY_NAMES[u['day']]} period {u['period']} (“{str(u['text'])[:40]}”)"
+                      for lab, u in cases[:4])
+    more = f", and {len(cases) - 4} more" if len(cases) > 4 else ""
+    return [f"Couldn't read {len(cases)} {'cell' if len(cases) == 1 else 'cells'}, so "
+            f"{'it is' if len(cases) == 1 else 'they are'} left out of the plan: {named}{more}. "
+            "Add those periods by hand after filling in."]
 
 
 def clashes(sections: list[dict], blocks: list[dict], skip=()) -> list[str]:

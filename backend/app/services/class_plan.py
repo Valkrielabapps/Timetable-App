@@ -260,9 +260,24 @@ def _timetable_part(reading: dict, out_tables: list[dict], subject_names: list[s
                         {"key": "one", "label": "No, one teacher taking those classes together"}],
             "suggested": "split",
         })
+    # The grade as the sections are made ("Grade 4"), not as the timetable
+    # writes it ("IV"): the solver matches fixed periods to sections by it.
+    grade_as_made: dict[int, str] = {}
+    for t in out_tables:
+        sec = section_of(t["label"])
+        n = grade_number(sec[0]) if sec else None
+        if n is not None:
+            grade_as_made.setdefault(n, t["grade"])
+
+    def made_grade(g: str) -> str:
+        n = grade_number(g)
+        if n is None:
+            return _grade_name(g, school_grades)
+        return grade_as_made.get(n) or _grade_name(str(n), school_grades)
+
     fixed = []
     for f in reading.get("fixed") or []:
-        grades = list(dict.fromkeys(_grade_name(g, school_grades) for g in f["grades"]))
+        grades = list(dict.fromkeys(made_grade(g) for g in f["grades"]))
         fixed.append({"subject": names_for(f["subject"])[0], "grades": grades, "period": f["period"],
                       "days": f.get("days")})
     if fixed:
@@ -535,10 +550,11 @@ def build_preview(db: Session, school_id: int, filename: str, content: bytes,
     # From last year's timetable: the shape of the week, used if the school
     # hasn't set one up yet.
     week = file_week if file_week and not s["lessons"] else None
+    plan = sign_plan(school_id, {"tables": out_tables, "people": people, "ask_existing": bool(existing_with_plan),
+                                 "week": week, "staff": staff_listed, "timetable": timetable_part})
     return {
         "sheet": title,
-        "plan": {"tables": out_tables, "people": people, "ask_existing": bool(existing_with_plan), "week": week,
-                 "staff": staff_listed, "timetable": timetable_part},
+        "plan": plan,
         "found": _found_summary(timetable_part, file_week),
         "week": week,
         "staff_listed": len(staff_listed),
@@ -561,12 +577,70 @@ class PlanError(ValueError):
     pass
 
 
+# The plan goes to the browser with the preview and comes back to be saved.
+# It is signed, so what is saved is exactly what was read and shown - the
+# browser may only add `skip_teachers` (the new teachers crossed off).
+_UNSIGNED = ("sig", "skip_teachers")
+_CHANGED = ("This preview has changed since the file was read, or it's from an older version of the page. "
+            "Read the file again, then fill in the plans.")
+
+
+def _plan_digest(school_id: int, plan: dict) -> str:
+    import hashlib
+    import hmac
+    import json
+
+    from app.core.config import settings
+
+    body = {k: v for k, v in plan.items() if k not in _UNSIGNED}
+    text = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return hmac.new(settings.jwt_secret.encode(), f"class-plan:{school_id}:{text}".encode(), hashlib.sha256).hexdigest()
+
+
+def sign_plan(school_id: int, plan: dict) -> dict:
+    """The plan as the browser will send it back (JSON's own shapes: lists,
+    string keys), with its signature."""
+    import json
+
+    plan = json.loads(json.dumps(plan, default=str))
+    plan["sig"] = _plan_digest(school_id, plan)
+    return plan
+
+
+def _check_plan(school_id: int, plan) -> None:
+    import hmac
+
+    if not isinstance(plan, dict) or not isinstance(plan.get("sig"), str):
+        raise PlanError(_CHANGED)
+    if not hmac.compare_digest(plan["sig"], _plan_digest(school_id, plan)):
+        raise PlanError(_CHANGED)
+    skip = plan.get("skip_teachers")
+    if skip is not None and (not isinstance(skip, list) or len(skip) > 1000
+                             or not all(isinstance(x, str) and len(x) <= 200 for x in skip)):
+        raise PlanError("The list of teachers not to add isn't valid. Read the file again.")
+
+
 def commit(db: Session, school_id: int, plan: dict, answers: dict[str, str]) -> dict:
     """Save the previewed plan with the school's answers. All or nothing."""
+    import logging
+
+    _check_plan(school_id, plan)
+    if not isinstance(answers, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in answers.items()):
+        raise PlanError("The answers aren't valid. Read the file again.")
     try:
         result = _commit(db, school_id, plan, answers)
         db.commit()
         return result
+    except PlanError:
+        db.rollback()
+        raise
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError):
+        # A signed plan is one the preview made, so this is a bug: logged,
+        # and said plainly rather than as a server error.
+        db.rollback()
+        logging.getLogger(__name__).exception("saving a class plan failed (school %s)", school_id)
+        raise PlanError("Something in this file couldn't be saved. Nothing was changed. "
+                        "Send it to support and we'll look at it.")
     except Exception:
         db.rollback()
         raise
