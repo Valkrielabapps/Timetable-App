@@ -69,12 +69,12 @@ export default function ClassPlanImport({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [givenFile])
 
-  async function save() {
+  async function save(sent = answers) {
     setSaving(true)
     setError(null)
     try {
       const plan = removed.length ? { ...preview.plan, skip_teachers: removed } : preview.plan
-      const res = await api.classPlanCommit(schoolId, plan, answers)
+      const res = await api.classPlanCommit(schoolId, plan, sent)
       setResult(res)
       setPreview(null)
       reportImport({ what: title, stage: 'saved', ok: true })
@@ -202,8 +202,10 @@ function PreviewSteps({ preview, answers, setAnswers, removed, setRemoved, savin
   steps.push({ key: 'done', title: 'Ready to fill in' })
   const [at, setAt] = useState(0)
   const step = steps[Math.min(at, steps.length - 1)]
-  const unanswered = questions.filter((q) => !answers[q.id])
-  const waiting = step.q && !answers[step.q.id]
+  // A tick-box question starts at its suggested ticks, so it's never waiting.
+  const given = { ...Object.fromEntries(questions.filter((q) => q.multi).map((q) => [q.id, q.suggested])), ...answers }
+  const unanswered = questions.filter((q) => !answerOk(q, given[q.id]))
+  const waiting = step.q && !answerOk(step.q, given[step.q.id])
 
   function applySuggested() {
     setAnswers(Object.fromEntries(questions.map((q) => [q.id, answers[q.id] ?? q.suggested])))
@@ -214,7 +216,7 @@ function PreviewSteps({ preview, answers, setAnswers, removed, setRemoved, savin
     <div className="mt-3 flex flex-col gap-3">
       <ol aria-label="Steps" className="flex flex-wrap gap-1.5">
         {steps.map((s, i) => {
-          const answered = s.q && answers[s.q.id]
+          const answered = s.q && answerOk(s.q, given[s.q.id])
           return (
             <li key={s.key}>
               <button
@@ -247,7 +249,7 @@ function PreviewSteps({ preview, answers, setAnswers, removed, setRemoved, savin
           )}
         </div>
         <div className="mt-2">
-          <StepBody step={step} preview={preview} answers={answers} setAnswers={setAnswers}
+          <StepBody step={step} preview={preview} answers={given} setAnswers={setAnswers}
             removed={removed} setRemoved={setRemoved} />
         </div>
       </div>
@@ -271,7 +273,7 @@ function PreviewSteps({ preview, answers, setAnswers, removed, setRemoved, savin
         ) : (
           <button
             type="button"
-            onClick={unanswered.length ? () => setAt(steps.findIndex((s) => s.q && !answers[s.q.id])) : onSave}
+            onClick={unanswered.length ? () => setAt(steps.findIndex((s) => s.q && !answerOk(s.q, given[s.q.id]))) : () => onSave(given)}
             disabled={saving}
             className="rounded-md bg-neutral-900 px-4 py-2 font-medium text-white hover:bg-neutral-700 disabled:opacity-50"
           >
@@ -290,6 +292,59 @@ function PreviewSteps({ preview, answers, setAnswers, removed, setRemoved, savin
   )
 }
 
+/** The week as it was read for one section, to check against the file. */
+function WeekGrid({ lessons, label }) {
+  const [open, setOpen] = useState(false)
+  const days = [...new Set(lessons.map((l) => l.day))].sort((a, b) => a - b)
+  const periods = Math.max(0, ...lessons.map((l) => l.period))
+  const at = new Map(lessons.map((l) => [`${l.day}:${l.period}`, l]))
+  return (
+    <div className="mb-1">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="text-xs text-sky-700 underline-offset-2 hover:underline"
+        aria-expanded={open}>
+        {open ? 'Hide the week' : 'Show the week as read'}
+      </button>
+      {open && (
+        <div className="mt-1 overflow-x-auto">
+          <table aria-label={`The week read for ${label}`} className="border-collapse text-[11px]">
+            <thead>
+              <tr>
+                <th className="border border-slate-200 px-1" />
+                {Array.from({ length: periods }, (_, i) => (
+                  <th key={i} className="border border-slate-200 px-1 font-medium text-slate-500">{i + 1}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {days.map((d) => (
+                <tr key={d}>
+                  <th className="border border-slate-200 px-1 text-left font-medium text-slate-500">{DAY_NAMES[d]}</th>
+                  {Array.from({ length: periods }, (_, i) => {
+                    const l = at.get(`${d}:${i + 1}`)
+                    return (
+                      <td key={i} className="border border-slate-200 px-1 align-top">
+                        {l && (<><span className="block text-slate-800">{l.code}</span>
+                          <span className="block text-slate-500">{(l.teachers || []).join(', ')}</span></>)}
+                      </td>
+                    )
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** An answer that can be sent: picked, and for a typed answer, typed. */
+function answerOk(q, a) {
+  if (!a) return false
+  if (a.startsWith('text:')) return a.slice(5).trim().length > 0
+  return true
+}
+
 function Chips({ items }) {
   return (
     <ul className="mt-1.5 flex flex-wrap gap-1.5">
@@ -300,7 +355,31 @@ function Chips({ items }) {
   )
 }
 
+/** Each choice ticked or not; the answer is "pick:0,2" ("no" when none). */
+function TickBoxes({ q, answer, setAnswers }) {
+  const ticked = new Set(answer === 'yes' ? q.choices.map((c) => c.key)
+    : answer && answer.startsWith('pick:') ? answer.slice(5).split(',').filter(Boolean) : [])
+  function flip(key) {
+    const next = new Set(ticked)
+    next.has(key) ? next.delete(key) : next.add(key)
+    const keys = q.choices.map((c) => c.key).filter((k) => next.has(k))
+    setAnswers((a) => ({ ...a, [q.id]: keys.length ? `pick:${keys.join(',')}` : 'no' }))
+  }
+  return (
+    <div className="mt-2 flex flex-col gap-1.5">
+      {q.choices.map((c) => (
+        <label key={c.key} className={`flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-slate-700 ${
+          ticked.has(c.key) ? 'border-neutral-900 bg-slate-50' : 'border-slate-200 hover:bg-slate-50'}`}>
+          <input type="checkbox" className="mt-0.5" checked={ticked.has(c.key)} onChange={() => flip(c.key)} />
+          <span>{c.label}</span>
+        </label>
+      ))}
+    </div>
+  )
+}
+
 function StepBody({ step, preview, answers, setAnswers, removed = [], setRemoved = () => {} }) {
+  const [typedText, setTypedText] = useState({})
   if (step.key === 'read') {
     return (
       <div className="flex flex-col gap-2 text-slate-700">
@@ -420,6 +499,8 @@ function StepBody({ step, preview, answers, setAnswers, removed = [], setRemoved
   }
   if (step.q) {
     const q = step.q
+    const typed = typedText
+    const setTyped = setTypedText
     return (
       <fieldset>
         <legend className="font-medium text-slate-800">{q.text}</legend>
@@ -429,6 +510,7 @@ function StepBody({ step, preview, answers, setAnswers, removed = [], setRemoved
           </ul>
         )}
         {q.note && <p className="mt-1 text-xs text-slate-500">{q.note}</p>}
+        {q.multi ? <TickBoxes q={q} answer={answers[q.id]} setAnswers={setAnswers} /> : (
         <div className="mt-2 flex flex-col gap-1.5">
           {q.options.map((o) => (
             <label key={o.key} className={`flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-slate-700 ${
@@ -437,16 +519,31 @@ function StepBody({ step, preview, answers, setAnswers, removed = [], setRemoved
                 type="radio"
                 name={`plan-${q.id}`}
                 className="mt-0.5"
-                checked={answers[q.id] === o.key}
-                onChange={() => setAnswers((a) => ({ ...a, [q.id]: o.key }))}
+                checked={o.input ? (answers[q.id] || '').startsWith(o.key) : answers[q.id] === o.key}
+                onChange={() => setAnswers((a) => ({ ...a, [q.id]: o.input ? `${o.key}${typed[q.id] ?? ''}` : o.key }))}
               />
-              <span>
+              <span className="flex-1">
                 {o.label}
                 {o.key === q.suggested && <span className="ml-1 text-xs text-slate-400">(suggested)</span>}
+                {o.input && (
+                  <input
+                    type="text"
+                    aria-label={o.label}
+                    placeholder={o.input}
+                    value={typed[q.id] ?? ''}
+                    onChange={(e) => {
+                      const v = e.target.value
+                      setTyped((t) => ({ ...t, [q.id]: v }))
+                      setAnswers((a) => ({ ...a, [q.id]: `${o.key}${v}` }))
+                    }}
+                    className="mt-1.5 block w-full rounded-md border border-slate-300 px-2 py-1 text-sm"
+                  />
+                )}
               </span>
             </label>
           ))}
         </div>
+        )}
       </fieldset>
     )
   }
@@ -468,6 +565,9 @@ function StepBody({ step, preview, answers, setAnswers, removed = [], setRemoved
                   {t.sections_q ? '(sections: see question)' : `→ ${t.sections.map((x) => `${t.grade} ${x}`).join(', ')}`}
                 </span>
               </p>
+              {preview.plan.timetable?.lessons?.[t.label] && (
+                <WeekGrid lessons={preview.plan.timetable.lessons[t.label]} label={t.label} />
+              )}
               <ul className="text-xs text-slate-600">
                 {t.items.map((it) => (
                   <li key={it.id}>

@@ -143,6 +143,47 @@ describe('filling in every class from the allotment sheet', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('2 rules keeping who teaches when')
   })
 
+  it('fixed periods are ticked one by one, an ELECTIVES entry can be spelt out, and each week can be checked', async () => {
+    const preview = { ...PREVIEW, checks: [], skipped: [], new_subjects: [], from_timetable: true,
+      plan: { people: {}, tables: [{ id: 't0', label: 'Class IV A', grade: 'Grade 4', sections: ['A'], items: [
+        { id: 't0.0', raw: 'MAT', periods: 1, teachers: ['Anita'] }] }],
+        timetable: { lessons: { 'Class IV A': [
+          { day: 0, period: 1, code: 'MAT', subjects: ['Maths'], teachers: ['Anita'] },
+          { day: 1, period: 2, code: 'C.T', subjects: ['Class Teacher Period'], teachers: ['Subha'] }] } } },
+      questions: [
+        { id: 'fixed:all', text: 'These were always at the same time last year.', multi: true,
+          choices: [{ key: '0', label: 'Maths in period 2 every day (Grade 4)' }, { key: '1', label: 'C.T in period 8 every day (Grade 4)' }],
+          options: [{ key: 'yes', label: 'All' }, { key: 'no', label: 'None' }], suggested: 'pick:1' },
+        { id: 'what:b0', text: '“ELECTIVES” in Grade 4 A doesn’t say which subjects it is.',
+          options: [{ key: 'text:', label: 'These subjects, at the same time (each student takes one):', input: 'e.g. Art' },
+            { key: 'later', label: 'Leave it out for now' }, { key: 'one', label: 'Keep it as one subject' }],
+          suggested: 'later' }] }
+    api.classPlanPreview.mockResolvedValue(preview)
+    api.classPlanCommit.mockResolvedValue({ sections: [], subjects: [], teachers: [], requirements: 1, blocks: 1, periods: 0 })
+    render(<ClassPlanImport schoolId={1} file={new File(['x'], 'last year.xlsx')} />)
+    await screen.findByText(/We found plans for/)
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    // Only the class teacher's period is ticked to begin with, and Next isn't held up.
+    expect(screen.getByLabelText('C.T in period 8 every day (Grade 4)')).toBeChecked()
+    expect(screen.getByLabelText('Maths in period 2 every day (Grade 4)')).not.toBeChecked()
+    fireEvent.click(screen.getByLabelText('Maths in period 2 every day (Grade 4)'))
+    fireEvent.click(screen.getByLabelText('C.T in period 8 every day (Grade 4)'))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    // A typed answer needs something typed.
+    fireEvent.click(screen.getByRole('radio', { name: /These subjects/ }))
+    expect(screen.getByRole('button', { name: 'Pick an answer to go on' })).toBeDisabled()
+    fireEvent.change(screen.getByRole('textbox', { name: /These subjects/ }), { target: { value: 'Art, Music' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByText('What we read for each class'))
+    fireEvent.click(screen.getByRole('button', { name: 'Show the week as read' }))
+    const grid = screen.getByRole('table', { name: 'The week read for Class IV A' })
+    expect(grid).toHaveTextContent('Subha')
+    expect(grid).toHaveTextContent('C.T')
+    fireEvent.click(screen.getByRole('button', { name: 'Fill in the plans' }))
+    await waitFor(() => expect(api.classPlanCommit).toHaveBeenCalledWith(1, preview.plan,
+      { 'fixed:all': 'pick:0', 'what:b0': 'text:Art, Music' }))
+  })
+
   it('says why a file can’t be used', async () => {
     api.classPlanPreview.mockRejectedValue(new Error('Couldn’t find a table for each class in this file.'))
     render(<ClassPlanImport schoolId={1} file={new File(['x'], 'staff.csv')} />)

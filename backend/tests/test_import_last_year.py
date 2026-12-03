@@ -107,9 +107,12 @@ def test_starting_from_it_sets_up_the_school(client):
     assert "Deva" in p["new_teachers"]
     # This cut-down file has Swathy and Krithika in I A and II B at the same
     # time, so it asks whether each is two people; here each is one.
-    # And what its own short codes "ENG 2" and "H.W" mean.
-    assert {q["id"] for q in p["questions"]} == {"blocks:all", "fixed:all", "asis", "same:Swathy", "same:Krithika",
-                                                 "code:ENG 2", "code:H.W"}
+    # And what its own short codes "ENG 2" and "H.W" mean, and what the two
+    # "ELECTIVES" blocks (XI A, X A) are, which the timetable doesn't say.
+    ids = {q["id"] for q in p["questions"]}
+    assert ids - {i for i in ids if i.startswith("what:")} == {
+        "blocks:all", "fixed:all", "asis", "same:Swathy", "same:Krithika", "code:ENG 2", "code:H.W"}
+    assert len([i for i in ids if i.startswith("what:")]) == 2
     answers = {q["id"]: q["suggested"] for q in p["questions"]}
     answers.update({"same:Swathy": "one", "same:Krithika": "one"})
     r = client.post("/api/class-plan/commit", json={"school_id": sid, "plan": p["plan"], "answers": answers},

@@ -238,9 +238,11 @@ def _timetable_part(reading: dict, out_tables: list[dict], subject_names: list[s
         lang = _concept(b["code"]) in ("lang2", "lang3")
         subjects = list(dict.fromkeys(o["subject"] for o in options))
         name = f"{secs[0][0]} {subjects[0] if lang else ' / '.join(subjects)}"
+        # "ELECTIVES" with nobody named: the timetable says when, not what.
+        generic = len(subjects) == 1 and _key(b["code"]) in _GENERIC_BLOCKS and not any(o["teacher"] for o in options)
         blocks.append({"id": f"b{n}", "name": name[:60], "periods": b["periods"], "sections": secs,
                        "labels": b["sections"], "slots": b["slots"], "options": options,
-                       "together": bool(b.get("together"))})
+                       "together": bool(b.get("together")), "generic": generic})
     if blocks:
         ex = "; ".join(f"{b['name']} ({', '.join(f'{g} {x}' for g, x in b['sections'][:4])}, {b['periods']} "
                        f"period{'' if b['periods'] == 1 else 's'})" for b in blocks[:3]) + ("…" if len(blocks) > 3 else "")
@@ -251,6 +253,23 @@ def _timetable_part(reading: dict, out_tables: list[dict], subject_names: list[s
             "options": [{"key": "yes", "label": "Yes, as blocks (the sections or groups meet at the same time)"},
                         {"key": "no", "label": "No, as ordinary subjects of each section"}],
             "suggested": "yes",
+        })
+    for b in blocks:
+        if not b["generic"]:
+            continue
+        where = ", ".join(f"{g} {x}" for g, x in b["sections"][:4]) + ("…" if len(b["sections"]) > 4 else "")
+        questions.append({
+            "id": f"what:{b['id']}",
+            "text": f"“{b['options'][0]['subject']}” in {where}, {b['periods']} period{'' if b['periods'] == 1 else 's'} "
+                    "a week, doesn't say which subjects it is. What do students take then?",
+            "options": [
+                {"key": "text:", "label": "These subjects, at the same time (each student takes one):",
+                 "input": "e.g. Computer Science, Art, Music"},
+                {"key": "later", "label": "Leave it out for now; I'll set it up in Choice blocks"},
+                {"key": "one", "label": f"Keep it as one subject called “{b['options'][0]['subject']}”"},
+            ],
+            "suggested": "later",
+            "note": "Left out, those periods stay free in the plan until it's set up.",
         })
     same = reading.get("same_names") or []
     for x in same:
@@ -283,14 +302,22 @@ def _timetable_part(reading: dict, out_tables: list[dict], subject_names: list[s
         fixed.append({"subject": names_for(f["subject"])[0], "grades": grades, "period": f["period"],
                       "days": f.get("days")})
     if fixed:
-        ex = "; ".join(f"{f['subject']} in period {f['period']} {_days_text(f['days'])} ({', '.join(f['grades'][:5])})"
-                       for f in fixed[:3])
+        # Chosen one by one. Ticked to begin with: only what schools keep at
+        # a set time on purpose (the class teacher's period, homework,
+        # assembly). Maths in period 2 every day may be chance.
+        routine = [i for i, f in enumerate(reading.get("fixed") or []) if _routine(f["subject"])]
         questions.append({
             "id": "fixed:all",
-            "text": f"These were always at the same time: {ex}. Keep them fixed there when the new timetable is made?",
-            "options": [{"key": "yes", "label": "Yes, keep them fixed"},
-                        {"key": "no", "label": "No, they can go anywhere"}],
-            "suggested": "yes",
+            "text": "These were always at the same time last year. Tick the ones to keep at that time in the new "
+                    "timetable:",
+            "multi": True,
+            "choices": [{"key": str(i), "label": f"{f['subject']} in period {f['period']} {_days_text(f['days'])} "
+                                                 f"({', '.join(f['grades'][:5])}{'…' if len(f['grades']) > 5 else ''})"}
+                        for i, f in enumerate(fixed)],
+            "options": [{"key": "yes", "label": "All of them"}, {"key": "no", "label": "None"}],
+            "suggested": ("pick:" + ",".join(map(str, routine))) if routine else "no",
+            "note": "Ticked to begin with: the class teacher's, homework and assembly periods. Others may have been "
+                    "at the same time by chance.",
         })
     # Grades whose day was shorter (Grades 1 and 2 home after period 6):
     # grouped where they ended alike, asked about once.
@@ -439,6 +466,28 @@ def _week_mismatch(db: Session, school_id: int, reading: dict) -> list[str]:
         line += (f", but {missed} of last year's lessons fall outside your week, so they won't be in the copy of "
                  "last year's timetable")
     return [line + ". To use last year's week instead, change it in Setup first, then read the file again."]
+
+
+_GENERIC_BLOCKS = {"elective", "electives", "electivesubject", "electivesubjects", "optional", "optionals",
+                   "options", "choice", "choices", "activity", "activities", "club", "clubs", "hobby", "hobbies"}
+_ROUTINE = {"ctp", "hw", "homework", "assembly", "prayer", "zeroperiod", "attendance", "classteacher", "ct",
+            "studyhour", "selfstudy", "diary"}
+
+
+def _routine(code: str) -> bool:
+    """A period schools keep at the same time on purpose."""
+    k = _key(code)
+    return _concept(code) in _ROUTINE or k in _ROUTINE or any(
+        w in str(code).lower() for w in ("class teacher", "homework", "assembly", "prayer", "zero period"))
+
+
+def _typed_subjects(answer: str) -> list[str]:
+    """"text:Computer Science, Art, Music" -> the subjects typed."""
+    parts = [re.sub(r"\s+", " ", x).strip(" .") for x in re.split(r"[,;/\n]", answer[5:])]
+    out = list(dict.fromkeys(x[:60] for x in parts if x))[:12]
+    if not out:
+        raise PlanError("Type the subjects for the choice block, separated by commas, or pick another answer.")
+    return out
 
 
 def _found_summary(part: dict | None, week: dict | None) -> list[str]:
@@ -1109,8 +1158,20 @@ def _commit_timetable_part(db, school_id, plan, part, answers, created, subject,
         groups = group_list(b.get("labels") or [])
         if not groups:
             continue
+        here = as_blocks
+        if b.get("generic"):
+            what = _answer(answers, f"what:{b['id']}", ("text:", "later", "one"))
+            if what == "later":
+                continue
+            if what.startswith("text:"):
+                # The subjects the school typed: a choice block, whatever was
+                # answered about the other blocks.
+                subs = _typed_subjects(what)
+                b = {**b, "options": [{"subject": x, "teacher": ""} for x in subs],
+                     "name": f"{groups[0].grade or ''} {' / '.join(subs)}".strip()[:60]}
+                here = True
         periods = max(1, int(b.get("periods") or 1))
-        if not as_blocks:
+        if not here:
             # Ordinary subjects of each section instead.
             subs = list(dict.fromkeys(o["subject"] for o in b["options"]))
             who = [teacher(o["teacher"]) for o in b["options"] if o.get("teacher")]
@@ -1156,11 +1217,20 @@ def _commit_timetable_part(db, school_id, plan, part, answers, created, subject,
         made.append((b, block))
         created["blocks"] += 1
 
-    if part.get("fixed") and _answer(answers, "fixed:all", ("yes", "no")) == "yes":
+    keep_fixed = _answer(answers, "fixed:all", ("yes", "no", "pick:")) if part.get("fixed") else "no"
+    if keep_fixed != "no":
+        if keep_fixed == "yes":
+            chosen = list(part["fixed"])
+        else:
+            try:
+                picked = {int(x) for x in keep_fixed[5:].split(",") if x.strip()}
+            except ValueError:
+                raise PlanError("Tick the fixed periods to keep again.") from None
+            chosen = [f for i, f in enumerate(part["fixed"]) if i in picked]
         school = db.get(School, school_id)
         rules = list(school.fixed_periods or [])
         taken = {(g, d, r["period"]) for r in rules for g in r.get("grades") or [] for d in (r.get("days") or range(7))}
-        for f in part["fixed"]:
+        for f in chosen:
             grades = [g for g in f.get("grades") or [] if
                       not any((g, d, f["period"]) in taken for d in (f.get("days") or range(7)))]
             if not grades:
