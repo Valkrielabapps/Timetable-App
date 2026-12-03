@@ -5,6 +5,7 @@ import BulkImportPanel from './BulkImportPanel'
 import ShortFormsPanel from './ShortFormsPanel'
 import { confirmDialog } from './confirmDialog'
 import { compareNames, loadChoice, matchesSearch, saveChoice } from '../sorting'
+import InfoTip from './InfoTip'
 
 const SORTS = [
   ['name', 'Name (A–Z)'],
@@ -210,8 +211,7 @@ export default function SubjectsSection({
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h4 className="text-base font-medium">Subjects</h4>
-          <p className="mt-1 text-sm text-slate-500">What your school teaches. Applies to every section.</p>
+          <h4 className="flex items-center gap-1.5 text-base font-medium">Subjects<InfoTip label="Subjects">What your school teaches. Applies to every section.</InfoTip></h4>
         </div>
         {!readOnly && (
           <button

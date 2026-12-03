@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import InfoTip from './InfoTip'
 
 // The tick-box rules on the Constraints page - see
 // backend/app/services/standard_rules.py for how each one is applied.
@@ -96,8 +97,7 @@ export default function StandardRules({ rules, onSave, readOnly = false, subject
 
   return (
     <section className="rounded-md border border-slate-200 p-3" aria-labelledby="standard-rules-heading">
-      <h4 id="standard-rules-heading" className="text-sm font-medium text-slate-800">Standard rules</h4>
-      <p className="mt-0.5 text-xs text-slate-500">Tick the ones your school follows.</p>
+      <h4 id="standard-rules-heading" className="flex items-center gap-1.5 text-sm font-medium text-slate-800">Standard rules<InfoTip label="Standard rules">Tick the ones your school follows.</InfoTip></h4>
       <ul className="mt-2 flex flex-col gap-2">
         {RULES.map((rule) => {
           const setting = current[rule.key]
@@ -138,8 +138,8 @@ export default function StandardRules({ rules, onSave, readOnly = false, subject
                       <label htmlFor={id}>{rule.after}</label>
                     </>
                   )}
+                  {rule.hint && <InfoTip className="ml-1.5" label={rule.before}>{rule.hint}</InfoTip>}
                 </span>
-                {rule.hint && <p className="text-xs text-slate-500">{rule.hint}</p>}
                 {rule.subjects && setting.on && subjects.length > 0 && (
                   <DemandingSubjects
                     subjects={subjects}

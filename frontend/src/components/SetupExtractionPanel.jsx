@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api } from '../api'
 import { reportImport } from '../lib/samBus'
 import AskSamButton from './AskSamButton'
+import InfoTip from './InfoTip'
 
 /**
  * Upload an arbitrary spreadsheet the admin already has lying around - 
@@ -88,13 +89,10 @@ export default function SetupExtractionPanel({ schoolId, onImported }) {
 
   return (
     <div className="rounded-lg border border-slate-200 p-4">
-      <h3 className="text-sm font-medium">Extract setup from a document</h3>
-      <p className="mt-1 text-xs text-slate-500">
-        Already have a staff list or an old timetable in a spreadsheet? Upload it as-is (
+      <h3 className="flex items-center gap-1.5 text-sm font-medium">Extract setup from a document<InfoTip label="Extract setup from a document">Already have a staff list or an old timetable in a spreadsheet? Upload it as-is (
         no need to reformat it to match Bulk Import's columns)  and Claude will suggest
         teachers, subjects, and class groups to create. You review and confirm before
-        anything is added. CSV or Excel only for now.
-      </p>
+        anything is added. CSV or Excel only for now.</InfoTip></h3>
 
       {!preview && (
         <form onSubmit={handleExtract} className="mt-3 flex flex-wrap items-center gap-2">

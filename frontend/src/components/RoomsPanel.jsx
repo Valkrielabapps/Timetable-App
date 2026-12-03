@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import InfoTip from './InfoTip'
 
 /**
  * CRUD panel for a school's rooms. Optional - a school with no rooms
@@ -49,13 +50,10 @@ export default function RoomsPanel({ schoolId, rooms, onCreate, onDelete, readOn
 
   return (
     <div>
-      <h2 className="mb-4 text-lg font-medium">Rooms</h2>
-      <p className="mb-4 text-sm text-slate-500">
-        Optional. Add rooms if you want the generated timetable to assign
+      <h2 className="flex items-center gap-1.5 mb-4 text-lg font-medium">Rooms<InfoTip label="Rooms">Optional. Add rooms if you want the generated timetable to assign
         one per period,  e.g. matching "Chemistry" (room type "lab" set on
         the subject) to a room typed "lab" here. Leave this empty and room
-        assignment is simply skipped.
-      </p>
+        assignment is simply skipped.</InfoTip></h2>
 
       {!readOnly && (
         <form onSubmit={handleAdd} className="mb-4 flex flex-wrap gap-2">

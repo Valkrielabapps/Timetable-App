@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { reportImport } from '../lib/samBus'
 import AskSamButton from './AskSamButton'
+import InfoTip from './InfoTip'
 
 /**
  * Every section's weekly plan from the school's allotment sheet - a table per
@@ -126,6 +127,10 @@ export default function ClassPlanImport({
               >
                 {staffFile ? `Staff list: ${staffFile.name}` : '+ Staff list (optional)'}
               </label>
+              <InfoTip label="Staff list">
+                Add your staff list too and every short name in the timetable (“KRITHI”, “V’G”, “SUBHA”) is matched to the
+                full name on it, using the subject where two names are alike. Everyone on the list is added as a teacher.
+              </InfoTip>
             </>
           )}
           <button disabled={!file || reading} className="rounded-md bg-neutral-900 px-3.5 py-1.5 font-medium text-white hover:bg-neutral-700 disabled:opacity-50">
@@ -134,12 +139,6 @@ export default function ClassPlanImport({
         </form>
       )}
 
-      {withStaffList && !preview && (
-        <p className="mt-1.5 text-xs text-slate-500">
-          Add your staff list too and every short name in the timetable (“KRITHI”, “V’G”, “SUBHA”) is matched to the
-          full name on it, using the subject where two names are alike. Everyone on the list is added as a teacher.
-        </p>
-      )}
 
       {error && (
         <div className="mt-2">

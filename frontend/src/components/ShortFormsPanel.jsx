@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import InfoTip from './InfoTip'
 
 /**
  * The short forms this school has confirmed ("MAT" is Mathematics, "BEAUL"
@@ -46,12 +47,9 @@ export default function ShortFormsPanel({ schoolId, kind }) {
   const mine = items.filter((x) => x.kind === kind)
   return (
     <div className="mt-3 rounded-lg border border-slate-200 p-4">
-      <h3 className="text-sm font-medium">Short forms</h3>
-      <p className="mt-1 text-xs text-slate-500">
-        {kind === 'teacher'
+      <h3 className="flex items-center gap-1.5 text-sm font-medium">Short forms<InfoTip label="Short forms">{kind === 'teacher'
           ? 'How your sheets shorten teachers’ names. Once you confirm one in an import, no import or rule asks about it again.'
-          : 'Your school’s own short forms for subjects. Common ones like SST, EVS, SUPW and 2LN are already understood.'}
-      </p>
+          : 'Your school’s own short forms for subjects. Common ones like SST, EVS, SUPW and 2LN are already understood.'}</InfoTip></h3>
       {mine.length > 0 ? (
         <ul className="mt-2 flex flex-wrap gap-2">
           {mine.map((x) => (

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
+import InfoTip from './InfoTip'
 import {
   DAY_FULL,
   DAY_SHORT,
@@ -309,8 +310,10 @@ function Row({ label, hint, children }) {
   return (
     <div className="grid gap-1.5 sm:grid-cols-[180px_1fr] sm:gap-4">
       <div>
-        <div className="text-sm font-medium text-slate-700">{label}</div>
-        {hint && <div className="mt-0.5 text-xs text-slate-400">{hint}</div>}
+        <div className="flex items-center gap-1.5 text-sm font-medium text-slate-700">
+          {label}
+          {hint && <InfoTip label={label}>{hint}</InfoTip>}
+        </div>
       </div>
       <div className="flex flex-wrap items-start gap-3">{children}</div>
     </div>

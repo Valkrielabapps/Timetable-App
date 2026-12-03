@@ -6,6 +6,7 @@ import { useEntitlements } from '../hooks/useEntitlements'
 import {
   DONE_FOR_YOU, LARGE, PLANS, PLAN_NAMES, detectCurrency, inr, invoiceMailto, largeBase, largePerSection, planPrice, saveCurrency,
 } from '../lib/plans'
+import InfoTip from './InfoTip'
 
 // The API sends UTC timestamps without a zone suffix.
 export function parseUtc(value) {
@@ -98,8 +99,7 @@ export default function BillingSection({ school, isAdmin }) {
 
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-6">
-      <h3 className="text-base font-semibold">Plan &amp; billing</h3>
-      <p className="mt-1 text-sm text-slate-500">Your school&rsquo;s plan and what it includes.</p>
+      <h3 className="flex items-center gap-1.5 text-base font-semibold">Plan &amp; billing<InfoTip label="Plan and billing">Your school&rsquo;s plan and what it includes.</InfoTip></h3>
 
       <div
         className={`mt-5 rounded-lg border px-5 py-4 ${

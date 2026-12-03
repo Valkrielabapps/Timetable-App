@@ -7,6 +7,7 @@ import { confirmDialog } from './confirmDialog'
 import { useTimetable, useTimetables } from '../hooks/useSchoolData'
 import { filterOptions, filtersActive, NO_FILTERS, organise } from '../constraintGroups'
 import { pickVersions } from '../lib/versions'
+import InfoTip from './InfoTip'
 
 // Types whose parameters include an optional class_group_ids scope - 
 // these are the ones that get the "Applies to" line and scope editor.
@@ -396,15 +397,17 @@ export default function ConstraintsTab({
   return (
     <div className="flex max-w-3xl flex-col gap-5">
       <div>
-        <h3 className="text-lg font-medium">Constraints</h3>
-        <p className="mt-1 text-sm text-slate-500">
-          Describe scheduling rules in plain English and we'll turn them into
-          structured constraints.
-        </p>
-        <p className="mt-1 text-xs text-slate-500">
-          Built in, so you don&rsquo;t need to type it: each subject is spread across the week. Any rule you add
-          here comes first.
-        </p>
+        <h3 className="flex items-center gap-2 text-lg font-medium">
+          Constraints
+          <InfoTip label="Constraints">
+            Describe scheduling rules in plain English and we'll turn them into
+            structured constraints.
+            <span className="mt-1.5 block">
+              Built in, so you don&rsquo;t need to type it: each subject is spread across the week. Any rule you add
+              here comes first.
+            </span>
+          </InfoTip>
+        </h3>
       </div>
 
       {onSaveStandardRules && (

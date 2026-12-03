@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import InfoTip from './InfoTip'
 
 /**
  * Admin-only tab: who has access to this school, and inviting more people.
@@ -86,11 +87,8 @@ export default function TeamTab({ schoolId, members, invites, onReload }) {
   return (
     <div className="flex max-w-2xl flex-col gap-6">
       <div>
-        <h3 className="text-lg font-medium">Team</h3>
-        <p className="mt-1 text-sm text-slate-500">
-          Everyone with access to this school. Admins can do anything; viewers can look but not
-          change anything.
-        </p>
+        <h3 className="flex items-center gap-1.5 text-lg font-medium">Team<InfoTip label="Team">Everyone with access to this school. Admins can do anything; viewers can look but not
+          change anything.</InfoTip></h3>
       </div>
 
       {error && <p className="text-sm text-red-600">{error}</p>}
