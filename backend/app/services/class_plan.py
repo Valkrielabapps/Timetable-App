@@ -694,6 +694,22 @@ def build_preview(db: Session, school_id: int, filename: str, content: bytes,
         })
     if existing_with_plan:
         names = {g.id: f"{g.grade or ''} {g.name}".strip() for g in s["groups"]}
+        # What "add" would keep that the file doesn't have - a subject under
+        # another name ("LIS" here, "Listening" in the file) counts twice.
+        sub_name = {x.id: x.name for x in s["subjects"]}
+        extras = []
+        for table in out_tables:
+            in_file = {_norm(x) for it in table["items"] for x in it["subjects"]}
+            for g in s["groups"]:
+                if g.id not in existing_with_plan or _norm(g.grade or "") != _norm(table["grade"] or "") \
+                        or g.name.lower() not in {x.lower() for x in table["sections"]}:
+                    continue
+                kept = [(sub_name.get(r.subject_id, "?"), r.periods_per_week or 0) for r in
+                        db.query(SubjectRequirement).filter(SubjectRequirement.class_group_id == g.id)
+                        if _norm(sub_name.get(r.subject_id, "")) not in in_file]
+                if kept:
+                    extras.append(f"{names[g.id]}: {', '.join(f'{n} ({p})' for n, p in kept[:4])}"
+                                  + ("…" if len(kept) > 4 else ""))
         questions.append({
             "id": "existing",
             "text": f"{len(existing_with_plan)} of these sections already have a plan "
@@ -701,6 +717,10 @@ def build_preview(db: Session, school_id: int, filename: str, content: bytes,
             "options": [{"key": "replace", "label": "Replace it with the plan from the file"},
                         {"key": "add", "label": "Keep it, and add or update the subjects in the file"}],
             "suggested": "replace",
+            **({"details": extras[:30] + ([f"…and {len(extras) - 30} more sections"] if len(extras) > 30 else []),
+                "note": "Keeping the plan also keeps these subjects the file doesn't have, on top of the file's "
+                        "periods, so those sections would have more periods than the file gives them."}
+               if extras else {}),
         })
 
     splits = _teacher_splits(reading, out_tables, use_blocks, questions) if reading else []

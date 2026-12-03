@@ -546,15 +546,29 @@ def read_timetable(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] 
 
     blocks: list[dict] = []
     seen: set = set()
+    by_section: dict = {}
     for g in class_grids:
         sec = _grid_section(g)
+        legend = g.get("legend") or {}
+        cells = {k: legend.get(_ck(v), v) for k, v in g["cells"].items()}
+        # The rest of a week carried over to the next page (a tall grid,
+        # periods 5 to 9 on page 2): no section of its own, or the same one
+        # again, and its periods carry on from where the last grid stopped.
+        prev = by_section.get(sec) if sec else (blocks[-1] if blocks else None)
+        if prev is not None and cells and min(n for _, n in cells) > max((n for _, n in prev["cells"]), default=0) \
+                and set(g["days"]) <= prev["days"] | set(g["days"]):
+            prev["cells"].update(cells)
+            prev["days"] |= set(g["days"])
+            prev["bells"] = {**g["bells"], **prev["bells"]}
+            prev["breaks"] = prev["breaks"] + [b for b in g["breaks"] if b not in prev["breaks"]]
+            continue
         if not sec or sec in seen:
             continue
         seen.add(sec)
-        legend = g.get("legend") or {}
-        cells = {k: legend.get(_ck(v), v) for k, v in g["cells"].items()}
-        blocks.append({"section": sec, "class_teacher": _class_teacher(g["title"]), "cells": cells,
-                       "days": set(g["days"]), "bells": g["bells"], "breaks": g["breaks"], "sure": True})
+        block = {"section": sec, "class_teacher": _class_teacher(g["title"]), "cells": cells,
+                 "days": set(g["days"]), "bells": g["bells"], "breaks": g["breaks"], "sure": True}
+        blocks.append(block)
+        by_section[sec] = block
     view = "class"
     from_teachers = _sections_from_teacher_grids(teacher_grids, staff) if teacher_grids else {}
     if not blocks and from_teachers:
