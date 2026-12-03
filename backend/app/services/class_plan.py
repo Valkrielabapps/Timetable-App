@@ -813,16 +813,29 @@ def _check_plan(school_id: int, plan) -> None:
         raise PlanError("The list of teachers not to add isn't valid. Read the file again.")
 
 
-def commit(db: Session, school_id: int, plan: dict, answers: dict[str, str]) -> dict:
-    """Save the previewed plan with the school's answers. All or nothing."""
+def commit(db: Session, school_id: int, plan: dict, answers: dict[str, str], user_id: int | None = None,
+           file_name: str | None = None) -> dict:
+    """Save the previewed plan with the school's answers. All or nothing.
+    Kept for a day so it can be undone (app/services/import_undo.py)."""
     import logging
+
+    from app.services import import_undo
 
     _check_plan(school_id, plan)
     if not isinstance(answers, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in answers.items()):
         raise PlanError("The answers aren't valid. Read the file again.")
     try:
+        before = import_undo.snapshot(db, school_id)
         result = _commit(db, school_id, plan, answers)
+        after = import_undo.snapshot(db, school_id)
+        summary = {k: (len(v) if isinstance(v, list) else v) for k, v in result.items()
+                   if k in ("sections", "subjects", "teachers", "requirements", "blocks", "periods", "fixed", "rules",
+                            "shorter")}
+        if result.get("kept_as_version"):
+            summary["version"] = result["kept_as_version"]["version"]
+        row = import_undo.record(db, school_id, user_id, before, after, summary, file_name)
         db.commit()
+        result["import"] = import_undo.describe(row)
         return result
     except PlanError:
         db.rollback()

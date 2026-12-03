@@ -33,6 +33,17 @@ export default function ClassPlanImport({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
   const [result, setResult] = useState(null)
+  // What the school has already (week, sections, teachers) and the import
+  // it can still undo - said before a file is read.
+  const [status, setStatus] = useState(null)
+  const [undone, setUndone] = useState(null)
+  const [dragging, setDragging] = useState(false)
+
+  function loadStatus() {
+    const p = api.classPlanStatus?.(schoolId)
+    if (p && p.then) p.then(setStatus).catch(() => {})
+  }
+  useEffect(loadStatus, [schoolId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function read(f) {
     setReading(true)
@@ -46,9 +57,14 @@ export default function ClassPlanImport({
       reportImport({
         what: title, file: f?.name, stage: 'preview', ok: true,
         notes: [
+          `Read: ${pv.summary?.classes ?? 0} classes, ${pv.summary?.subjects ?? 0} subject plans${pv.from_timetable ? ', as last year’s timetable' : ''}`,
+          ...(pv.week ? [`Week from the file: days ${pv.week.days.join(', ')} (0 = Monday), ${pv.week.periods} periods a day`] : []),
+          ...(pv.found || []).map((x) => `Also read: ${x}`),
+          ...(pv.new_teachers?.length ? [`New teachers it would add: ${pv.new_teachers.slice(0, 30).join(', ')}`] : []),
+          ...(pv.new_subjects?.length ? [`New subjects it would add: ${pv.new_subjects.slice(0, 30).join(', ')}`] : []),
           ...(pv.checks || []),
           ...(pv.skipped?.length ? [`Left out because they have 0 periods: ${pv.skipped.join(', ')}`] : []),
-          ...(pv.questions || []).map((q) => `Question asked: ${q.text}`),
+          ...(pv.questions || []).map((q) => `Question asked: ${q.text}${q.details?.length ? ` (${q.details.slice(0, 8).join('; ')})` : ''}`),
         ],
       })
     } catch (err) {
@@ -74,9 +90,11 @@ export default function ClassPlanImport({
     setError(null)
     try {
       const plan = removed.length ? { ...preview.plan, skip_teachers: removed } : preview.plan
-      const res = await api.classPlanCommit(schoolId, plan, sent)
+      const res = await api.classPlanCommit(schoolId, plan, sent, file?.name)
       setResult(res)
+      setUndone(null)
       setPreview(null)
+      loadStatus()
       reportImport({ what: title, stage: 'saved', ok: true })
       await onDone?.(res)
     } catch (err) {
@@ -87,10 +105,49 @@ export default function ClassPlanImport({
     }
   }
 
+  async function undo(importId) {
+    setError(null)
+    try {
+      const res = await api.classPlanUndo(schoolId, importId)
+      setUndone(res)
+      setResult(null)
+      loadStatus()
+      await onDone?.(null)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  // The last import that can still be undone: the one just saved, or one
+  // from earlier (the page was reloaded since).
+  const lastImport = result?.import ?? status?.last_import ?? null
+
   return (
-    <section aria-label={title} className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm">
+    <section
+      aria-label={title}
+      className={`rounded-lg border p-4 text-sm ${dragging ? 'border-neutral-900 bg-white ring-2 ring-neutral-900/10' : 'border-slate-200 bg-slate-50'}`}
+      onDragOver={(e) => {
+        if (preview) return
+        e.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false)
+      }}
+      onDrop={(e) => {
+        if (preview) return
+        e.preventDefault()
+        setDragging(false)
+        const f = e.dataTransfer?.files?.[0]
+        if (f) {
+          setFile(f)
+          setResult(null)
+        }
+      }}
+    >
       <p className="font-medium text-slate-900">{title}</p>
       <p className="mt-0.5 text-xs text-slate-600">{blurb}</p>
+      {!preview && <WhatChanges status={status} />}
 
       {!preview && (
         <form
@@ -110,7 +167,8 @@ export default function ClassPlanImport({
           <label htmlFor={inputId} className="cursor-pointer rounded-md border border-slate-300 bg-white px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50">
             Choose file
           </label>
-          {file && <span className="max-w-[220px] truncate text-slate-500">{file.name}</span>}
+          {file ? <span className="max-w-[220px] truncate text-slate-500">{file.name}</span>
+            : <span className="text-xs text-slate-400">or drop the file here</span>}
           {withStaffList && (
             <>
               <input
@@ -148,6 +206,13 @@ export default function ClassPlanImport({
         </div>
       )}
 
+      {undone && (
+        <p className="mt-3 rounded-md bg-slate-100 px-3 py-2 text-slate-700" role="status">
+          Import undone: what it added is gone and what it changed is back
+          {undone.kept > 0 ? `, except ${undone.kept} ${undone.kept === 1 ? 'thing' : 'things'} you changed again since, which ${undone.kept === 1 ? 'was' : 'were'} kept` : ''}.
+        </p>
+      )}
+
       {result && (
         <p className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-emerald-800" role="status">
           Done: {result.sections.length > 0 && `${result.sections.length} new sections, `}
@@ -169,6 +234,8 @@ export default function ClassPlanImport({
         </p>
       )}
 
+      {!preview && lastImport && <UndoImport imp={lastImport} justNow={!!result} onUndo={() => undo(lastImport.id)} />}
+
       {preview && (
         <PreviewSteps
           preview={preview}
@@ -182,6 +249,85 @@ export default function ClassPlanImport({
         />
       )}
     </section>
+  )
+}
+
+const SHORT_DAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+/** What an import will and won't change, said before a file is read. */
+function WhatChanges({ status }) {
+  if (!status) return null
+  const lines = []
+  if (status.week) {
+    const counts = Object.entries(status.week.periods).map(([d, n]) => [Number(d), n])
+    const usual = counts.map(([, n]) => n).sort((a, b) => counts.filter(([, x]) => x === b).length - counts.filter(([, x]) => x === a).length)[0]
+    const days = status.week.days
+    const odd = counts.filter(([, n]) => n !== usual).map(([d, n]) => `${SHORT_DAY[d]} ${n}`)
+    lines.push(`Your week is set up (${SHORT_DAY[days[0]]}–${SHORT_DAY[days[days.length - 1]]}, ${usual} periods a day${odd.length ? `; ${odd.join(', ')}` : ''}), so the file won’t change it. If last year’s was different, you’ll see that before anything is saved.`)
+  } else {
+    lines.push('Your week isn’t set up yet, so last year’s is used. You can change it afterwards.')
+  }
+  if (status.sections > 0) {
+    lines.push(`You have ${status.sections} sections (${status.sections_with_plan} with a plan) and ${status.teachers} teachers. Teachers and subjects already here are matched, not added twice. For sections in the file that already have a plan, you choose whether to replace it or add to it.`)
+  }
+  lines.push('You can undo an import for a day after it’s made.')
+  return (
+    <ul aria-label="What the import changes" className="mt-2 space-y-0.5 text-xs text-slate-600">
+      {lines.map((l) => <li key={l}>{l}</li>)}
+    </ul>
+  )
+}
+
+/** The latest import, with Undo for a day after it. Asks first. */
+function UndoImport({ imp, justNow, onUndo }) {
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const s = imp.summary || {}
+  const what = [
+    s.sections ? `${s.sections} sections` : null,
+    s.teachers ? `${s.teachers} teachers` : null,
+    s.subjects ? `${s.subjects} subjects` : null,
+    s.requirements ? `${s.requirements} subject plans` : null,
+    s.blocks ? `${s.blocks} choice blocks` : null,
+    s.rules ? `${s.rules} rules` : null,
+    s.periods ? 'the week' : null,
+    s.version ? `Version ${s.version} (last year’s timetable)` : null,
+  ].filter(Boolean)
+  const until = imp.undo_until ? new Date(imp.undo_until) : null
+  const when = imp.created_at ? new Date(imp.created_at) : null
+  return (
+    <div className="mt-3 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+      {!asking ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span>
+            {justNow ? 'Not what you expected?' : `Imported ${imp.file_name ? `“${imp.file_name}” ` : ''}${when ? `on ${when.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}.`}
+            {until ? ` You can undo it until ${until.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.` : ''}
+          </span>
+          <button type="button" onClick={() => setAsking(true)}
+            className="rounded-md border border-slate-300 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50">
+            Undo this import
+          </button>
+        </div>
+      ) : (
+        <div role="alertdialog" aria-label="Undo the import?">
+          <p className="text-slate-800">
+            This removes what the import added{what.length ? ` (${what.join(', ')})` : ''} and puts back what it changed or
+            replaced. Anything you’ve changed since in what it added goes too.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <button type="button" disabled={busy}
+              onClick={async () => { setBusy(true); await onUndo(); setBusy(false); setAsking(false) }}
+              className="rounded-md bg-neutral-900 px-3 py-1.5 font-medium text-white hover:bg-neutral-700 disabled:opacity-50">
+              {busy ? 'Undoing…' : 'Undo the import'}
+            </button>
+            <button type="button" onClick={() => setAsking(false)}
+              className="rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50">
+              Keep it
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -284,7 +430,12 @@ function PreviewSteps({ preview, answers, setAnswers, removed, setRemoved, savin
                 : 'Fill in the plans'}
           </button>
         )}
-        <button type="button" onClick={onCancel} className="ml-auto text-sm text-slate-500 underline-offset-2 hover:underline">
+        <AskSamButton
+          label="Ask Sam about this file"
+          question="Explain what you read in the file I just uploaded and the questions you're asking me, in simple words."
+          className="ml-auto mt-0"
+        />
+        <button type="button" onClick={onCancel} className="text-sm text-slate-500 underline-offset-2 hover:underline">
           Cancel
         </button>
       </div>

@@ -9,10 +9,10 @@ function toTheEnd() {
   }
 }
 
-const api = vi.hoisted(() => ({ classPlanPreview: vi.fn(), classPlanCommit: vi.fn() }))
+const api = vi.hoisted(() => ({ classPlanPreview: vi.fn(), classPlanCommit: vi.fn(), classPlanStatus: vi.fn(), classPlanUndo: vi.fn() }))
 vi.mock('../api', () => ({ api }))
 import ClassPlanImport from './ClassPlanImport'
-import { recentImport } from '../lib/samBus'
+import { recentImport, onAskSam } from '../lib/samBus'
 
 const PREVIEW = {
   summary: { classes: 2, sections: 2, subjects: 3 },
@@ -69,7 +69,7 @@ describe('filling in every class from the allotment sheet', () => {
     fireEvent.click(screen.getByRole('button', { name: "Don't add Rosee" }))
     toTheEnd()
     fireEvent.click(screen.getByRole('button', { name: 'Fill in the plans' }))
-    await waitFor(() => expect(api.classPlanCommit).toHaveBeenCalledWith(1, { ...preview.plan, skip_teachers: ['Rosee'] }, {}))
+    await waitFor(() => expect(api.classPlanCommit).toHaveBeenCalledWith(1, { ...preview.plan, skip_teachers: ['Rosee'] }, {}, 'last year.xlsx'))
     expect(await screen.findByRole('status')).toHaveTextContent('your week (45 periods)')
   })
 
@@ -116,7 +116,7 @@ describe('filling in every class from the allotment sheet', () => {
     // The rest suggested: straight to the last box, keeping the answer given.
     fireEvent.click(screen.getByRole('button', { name: 'Use the suggested answers' }))
     fireEvent.click(screen.getByRole('button', { name: 'Fill in the plans' }))
-    await waitFor(() => expect(api.classPlanCommit).toHaveBeenCalledWith(1, PREVIEW.plan, { 'sections:all': 'n:2', 'shared:all': 'order' }))
+    await waitFor(() => expect(api.classPlanCommit).toHaveBeenCalledWith(1, PREVIEW.plan, { 'sections:all': 'n:2', 'shared:all': 'order' }, 'allotment.xlsx'))
     expect(await screen.findByRole('status')).toHaveTextContent('3 new sections, 3 subject plans, 1 new subjects')
     expect(onDone).toHaveBeenCalled()
   })
@@ -139,7 +139,7 @@ describe('filling in every class from the allotment sheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use the suggested answers' }))
     expect(screen.getByText(/C.T · 5 · Subha 3 \(Mon, Tue, Fri\), Deepa 2 \(Wed, Thu\)/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Fill in the plans' }))
-    await waitFor(() => expect(api.classPlanCommit).toHaveBeenCalledWith(1, preview.plan, { 'splits:all': 'keep' }))
+    await waitFor(() => expect(api.classPlanCommit).toHaveBeenCalledWith(1, preview.plan, { 'splits:all': 'keep' }, 'last year.xlsx'))
     expect(await screen.findByRole('status')).toHaveTextContent('2 rules keeping who teaches when')
   })
 
@@ -181,7 +181,53 @@ describe('filling in every class from the allotment sheet', () => {
     expect(grid).toHaveTextContent('C.T')
     fireEvent.click(screen.getByRole('button', { name: 'Fill in the plans' }))
     await waitFor(() => expect(api.classPlanCommit).toHaveBeenCalledWith(1, preview.plan,
-      { 'fixed:all': 'pick:0', 'what:b0': 'text:Art, Music' }))
+      { 'fixed:all': 'pick:0', 'what:b0': 'text:Art, Music' }, 'last year.xlsx'))
+  })
+
+  it('says up front what an import changes in a school already set up, and offers to undo the last import', async () => {
+    api.classPlanStatus.mockResolvedValue({
+      week: { days: [0, 1, 2, 3, 4], periods: { 0: 9, 1: 9, 2: 9, 3: 9, 4: 9 } }, sections: 24, sections_with_plan: 18,
+      teachers: 40, subjects: 15,
+      last_import: { id: 7, file_name: 'Timetable 2025.xlsx', created_at: '2026-12-03T09:00:00Z',
+        undo_until: '2026-12-04T09:00:00Z', summary: { sections: 3, teachers: 2, version: 29 } },
+    })
+    api.classPlanUndo.mockResolvedValue({ removed: {}, restored: 4, kept: 1 })
+    const onDone = vi.fn()
+    render(<ClassPlanImport schoolId={1} onDone={onDone} />)
+    const says = await screen.findByRole('list', { name: 'What the import changes' })
+    expect(says).toHaveTextContent('Your week is set up (Mon–Fri, 9 periods a day), so the file won’t change it')
+    expect(says).toHaveTextContent('You have 24 sections (18 with a plan) and 40 teachers')
+    expect(says).toHaveTextContent('undo an import for a day')
+    expect(screen.getByText(/Imported “Timetable 2025.xlsx”/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo this import' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('3 sections, 2 teachers, Version 29')
+    api.classPlanStatus.mockResolvedValue({ week: null, sections: 0, sections_with_plan: 0, teachers: 0, subjects: 0, last_import: null })
+    fireEvent.click(screen.getByRole('button', { name: 'Undo the import' }))
+    await waitFor(() => expect(api.classPlanUndo).toHaveBeenCalledWith(1, 7))
+    expect(await screen.findByRole('status')).toHaveTextContent('Import undone')
+    expect(screen.getByRole('status')).toHaveTextContent('except 1 thing you changed again since')
+    expect(onDone).toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByRole('list', { name: 'What the import changes' }))
+      .toHaveTextContent('Your week isn’t set up yet'))
+  })
+
+  it('takes a file dropped on the box, and can ask Sam about what it read', async () => {
+    api.classPlanStatus.mockResolvedValue(null)
+    api.classPlanPreview.mockResolvedValue({ ...PREVIEW, questions: [] })
+    render(<ClassPlanImport schoolId={1} />)
+    const box = screen.getByRole('region', { name: 'Fill in every class from your file' })
+    const file = new File(['x'], 'dropped.xlsx')
+    fireEvent.dragOver(box, { dataTransfer: { files: [file] } })
+    fireEvent.drop(box, { dataTransfer: { files: [file] } })
+    expect(screen.getByText('dropped.xlsx')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Read file' }))
+    await waitFor(() => expect(api.classPlanPreview).toHaveBeenCalledWith(1, file))
+    const asked = vi.fn()
+    const off = onAskSam(asked)
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask Sam about this file' }))
+    expect(asked).toHaveBeenCalledWith(expect.stringMatching(/what you read in the file/))
+    expect(recentImport().notes[0]).toMatch(/^Read: 2 classes, 3 subject plans/)
+    off()
   })
 
   it('says why a file can’t be used', async () => {

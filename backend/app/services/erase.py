@@ -114,7 +114,7 @@ def erase(db: Session, table_name: str, ids: list[int], more: list[tuple[str, li
 # invoices, offers, and the problem and rule-reading logs.
 SCHOOL_DATA = ("constraints", "timetables", "subject_freezes", "substitution_logs", "elective_blocks",
                "class_groups", "teachers", "subjects", "rooms", "zero_periods", "periods", "school_aliases",
-               "sam_notes")
+               "sam_notes", "class_plan_imports")
 
 
 def clear_school(db: Session, school_id: int) -> dict[str, int]:

@@ -632,6 +632,25 @@ class SamUsage(Base):
     action_errors = Column(Integer, nullable=False, default=0)
 
 
+class ClassPlanImport(Base):
+    """One import of last year's timetable or an allotment sheet
+    (app/services/class_plan.py), kept so it can be undone for a day: the
+    school's setup just before and just after it (app/services/import_undo.py
+    compares the two with how things are now)."""
+    __tablename__ = "class_plan_imports"
+
+    id = Column(Integer, primary_key=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    file_name = Column(String(200), nullable=True)
+    summary = Column(JSON, nullable=True)
+    before = Column(JSON, nullable=False)
+    after = Column(JSON, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    undo_until = Column(DateTime(timezone=True), nullable=False)
+    undone_at = Column(DateTime(timezone=True), nullable=True)
+
+
 class Timetable(Base):
     """A generated schedule (one solver run's output).
 

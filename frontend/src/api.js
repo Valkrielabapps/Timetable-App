@@ -543,7 +543,11 @@ export const api = {
   // staffFile (optional): the staff list, so short names are matched to full ones.
   classPlanPreview: (schoolId, file, staffFile) =>
     uploadFile('/class-plan/preview', schoolId, file, { staff_file: staffFile }),
-  classPlanCommit: (schoolId, plan, answers) => post('/class-plan/commit', { school_id: schoolId, plan, answers }),
+  classPlanCommit: (schoolId, plan, answers, fileName) =>
+    post('/class-plan/commit', { school_id: schoolId, plan, answers, ...(fileName ? { file_name: fileName.slice(0, 200) } : {}) }),
+  // What the school has set up already, and the import it can still undo.
+  classPlanStatus: (schoolId) => get(`/class-plan/status?school_id=${schoolId}`),
+  classPlanUndo: (schoolId, importId) => post('/class-plan/undo', { school_id: schoolId, import_id: importId }),
 
   // Setup-from-document extraction - upload an arbitrary spreadsheet
   // (not in bulk-import's expected column format) and let Claude propose
