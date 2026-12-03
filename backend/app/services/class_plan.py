@@ -31,7 +31,7 @@ the plan never fails for that).
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from sqlalchemy.orm import Session
 
@@ -292,6 +292,33 @@ def _timetable_part(reading: dict, out_tables: list[dict], subject_names: list[s
                         {"key": "no", "label": "No, they can go anywhere"}],
             "suggested": "yes",
         })
+    # Grades whose day was shorter (Grades 1 and 2 home after period 6):
+    # grouped where they ended alike, asked about once.
+    grade_days: list[dict] = []
+    for x in reading.get("grade_days") or []:
+        by_day = {str(d): int(n) for d, n in sorted((x.get("by_day") or {}).items(), key=lambda kv: int(kv[0]))}
+        same = next((g for g in grade_days if g["periods_per_day"] == x["periods_per_day"] and g["by_day"] == by_day),
+                    None)
+        name = made_grade(x["grade"])
+        if same:
+            if name not in same["grades"]:
+                same["grades"].append(name)
+        else:
+            grade_days.append({"grades": [name], "periods_per_day": int(x["periods_per_day"]), "by_day": by_day})
+    if grade_days:
+        def says(g):
+            extra = [f"{_DAY_FULL[int(d)]}: {'no school' if n == 0 else f'period {n}'}" for d, n in g["by_day"].items()]
+            return (f"{', '.join(g['grades'][:4])}{'…' if len(g['grades']) > 4 else ''} after period "
+                    f"{g['periods_per_day']}" + (f" ({'; '.join(extra)})" if extra else ""))
+        questions.append({
+            "id": "shorter:all",
+            "text": "Some grades finished earlier than the rest of the school last year: "
+                    + "; ".join(says(g) for g in grade_days[:4]) + ". Keep their days shorter in the new timetable?",
+            "options": [{"key": "yes", "label": "Yes, they finish early (their last periods stay empty)"},
+                        {"key": "no", "label": "No, they stay as long as everyone else"}],
+            "suggested": "yes",
+            "note": "You can change this later in Setup, under shorter days.",
+        })
     lessons = {sec["label"]: [{"day": l["day"], "period": l["period"], "subjects": names_for(l["subject"]),
                                "code": l["subject"], "teachers": l.get("teachers") or []} for l in sec["lessons"]]
                for sec in reading.get("sections") or [] if sec["label"] in by_label}
@@ -304,7 +331,8 @@ def _timetable_part(reading: dict, out_tables: list[dict], subject_names: list[s
                         {"key": "no", "label": "No, only the plan"}],
             "suggested": "yes",
         })
-    return {"blocks": blocks, "fixed": fixed, "lessons": lessons, "view": reading.get("view"), "same_names": same}
+    return {"blocks": blocks, "fixed": fixed, "lessons": lessons, "view": reading.get("view"), "same_names": same,
+            "grade_days": grade_days}
 
 
 _SHORT_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -373,6 +401,44 @@ def _teacher_splits(reading: dict, out_tables: list[dict], use_blocks: bool, que
             "note": "Kept as rules you can see and change on the Constraints page.",
         })
     return out
+
+
+def _week_mismatch(db: Session, school_id: int, reading: dict) -> list[str]:
+    """The school's week is set up already and last year's was a different
+    shape: said before saving, with how many of last year's lessons won't
+    fit (they're left out of the kept version)."""
+    from app.services.timetable_structure import lesson_numbers
+
+    periods = db.query(Period).filter(Period.school_id == school_id).all()
+    numbers = lesson_numbers(periods)
+    ours: dict[int, int] = defaultdict(int)
+    for p in periods:
+        if p.id in numbers:
+            ours[p.day_of_week] += 1
+    week = reading.get("week") or {}
+    full = int(week.get("periods") or 0)
+    short = {int(k): v for k, v in (week.get("day_periods") or {}).items()}
+    theirs = {int(d): short.get(int(d), full) for d in week.get("days") or []}
+    if not theirs or theirs == dict(ours):
+        return []
+    slots = {(d, n) for d, count in ours.items() for n in range(1, count + 1)}
+    missed = sum(1 for sec in reading.get("sections") or [] for l in sec["lessons"]
+                 if (int(l["day"]), int(l["period"])) not in slots)
+
+    def shape(w: dict[int, int]) -> str:
+        if not w:
+            return "no days"
+        common = Counter(w.values()).most_common(1)[0][0]
+        days = sorted(w)
+        text = f"{_SHORT_DAYS[days[0]]}–{_SHORT_DAYS[days[-1]]}, {common} periods a day"
+        odd = [f"{_DAY_FULL[d]} {n}" for d, n in sorted(w.items()) if n != common]
+        return text + (f" ({', '.join(odd)})" if odd else "")
+    line = (f"Your week in Setup ({shape(dict(ours))}) isn't the same as last year's ({shape(theirs)}). "
+            "The plans are filled in either way")
+    if missed:
+        line += (f", but {missed} of last year's lessons fall outside your week, so they won't be in the copy of "
+                 "last year's timetable")
+    return [line + ". To use last year's week instead, change it in Setup first, then read the file again."]
 
 
 def _found_summary(part: dict | None, week: dict | None) -> list[str]:
@@ -602,6 +668,8 @@ def build_preview(db: Session, school_id: int, filename: str, content: bytes,
     file_week = next((t["week"] for t in tables if t.get("week")), None)
     if not lessons and file_week:
         lessons = len(file_week.get("days") or []) * int(file_week.get("periods") or 0)
+    if s["lessons"] and reading:
+        checks += _week_mismatch(db, school_id, reading)
     load: dict[str, int] = defaultdict(int)
     for table in out_tables:
         nsec = max(1, len(table["sections"]))
@@ -830,18 +898,21 @@ def _commit(db: Session, school_id: int, plan: dict, answers: dict) -> dict:
         for b in week.get("breaks") or []:
             if isinstance(b, dict) and b.get("after"):
                 breaks[int(b["after"])].append(str(b.get("name") or "Break")[:40])
+        short = {int(k): int(v) for k, v in (week.get("day_periods") or {}).items()}
+        created["periods"] = 0
         for d in days:
             order = 0
-            for n in range(1, int(week["periods"]) + 1):
+            day_n = max(1, min(int(week["periods"]), short.get(int(d), int(week["periods"]))))
+            created["periods"] += day_n
+            for n in range(1, day_n + 1):
                 label = f"Period {n}" + (f" ({bells[n]})" if n in bells else "")
                 db.add(Period(school_id=school_id, day_of_week=int(d), order=order, label=label, kind="lesson"))
                 order += 1
-                if n < int(week["periods"]):
+                if n < day_n:
                     for name in breaks.get(n, []):
                         db.add(Period(school_id=school_id, day_of_week=int(d), order=order, label=name, kind="break"))
                         order += 1
         db.flush()
-        created["periods"] = len(days) * int(week["periods"])
     groups_by_key = {(_norm(g.grade or ""), _norm(g.name)): g for g in s["groups"]}
     group_of_label: dict[str, ClassGroup] = {}
 
@@ -1102,6 +1173,20 @@ def _commit_timetable_part(db, school_id, plan, part, answers, created, subject,
             created.setdefault("fixed", 0)
             created["fixed"] += 1
         school.fixed_periods = rules or None
+
+    if part.get("grade_days") and _answer(answers, "shorter:all", ("yes", "no")) == "yes":
+        school = db.get(School, school_id)
+        limits = list(school.grade_day_limits or [])
+        limited = {g for x in limits for g in x.get("grades") or []}
+        for g in part["grade_days"]:
+            grades = [x for x in g.get("grades") or [] if x not in limited]
+            if not grades:
+                continue
+            limits.append({"grades": grades, "periods_per_day": int(g["periods_per_day"]),
+                           **({"by_day": {str(k): int(v) for k, v in g["by_day"].items()}} if g.get("by_day") else {})})
+            limited.update(grades)
+            created["shorter"] = created.get("shorter", 0) + len(grades)
+        school.grade_day_limits = limits or None
 
     if part.get("lessons") and _answer(answers, "asis", ("yes", "no")) == "yes":
         periods = db.query(Period).filter(Period.school_id == school_id).all()

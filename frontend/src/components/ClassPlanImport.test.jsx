@@ -75,18 +75,20 @@ describe('filling in every class from the allotment sheet', () => {
 
   it('shows the breaks, bell times and blocks read from the timetable, and the version it kept', async () => {
     const preview = { ...PREVIEW, questions: [], checks: [], skipped: [], from_timetable: true,
-      week: { days: [0, 1, 2, 3, 4], periods: 8, breaks: [{ after: 2, name: 'Short Break' }, { after: 4, name: 'Lunch' }] },
+      week: { days: [0, 1, 2, 3, 4, 5], periods: 8, day_periods: { 5: 4 }, breaks: [{ after: 2, name: 'Short Break' }, { after: 4, name: 'Lunch' }] },
       found: ['Bell times: 8:40-9:20 to 14:10-14:50, 8 periods', '3 blocks (taught to a group at once)'], new_teachers: [] }
     api.classPlanPreview.mockResolvedValue(preview)
     api.classPlanCommit.mockResolvedValue({ sections: [], subjects: [], teachers: [], requirements: 7, blocks: 3, periods: 40,
-      fixed: 1, kept_as_version: { version: 1, lessons: 280, not_placed: 0 } })
+      fixed: 1, shorter: 2, kept_as_version: { version: 1, lessons: 280, not_placed: 0 } })
     render(<ClassPlanImport schoolId={1} file={new File(['x'], 'last year.pdf')} />)
     expect(await screen.findByText(/short break after period 2 and lunch after period 4/)).toBeInTheDocument()
+    expect(screen.getByText(/8 periods a day \(Sat 4\)/)).toBeInTheDocument()
     expect(screen.getByText('3 blocks (taught to a group at once)')).toBeInTheDocument()
     toTheEnd()
     fireEvent.click(screen.getByRole('button', { name: 'Fill in the plans' }))
     const done = await screen.findByRole('status')
     expect(done).toHaveTextContent('1 fixed periods')
+    expect(done).toHaveTextContent('shorter days for 2 grades')
     expect(done).toHaveTextContent('kept as Version 1 (280 lessons)')
   })
 

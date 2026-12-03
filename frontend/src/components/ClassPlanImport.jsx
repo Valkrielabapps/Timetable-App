@@ -157,7 +157,8 @@ export default function ClassPlanImport({
           {result.teachers.length > 0 && `, ${result.teachers.length} new teachers`}
           {result.periods > 0 && `, and your week (${result.periods} periods)`}
           {result.fixed > 0 && `, ${result.fixed} fixed periods`}
-          {result.rules > 0 && `, ${result.rules} rules keeping who teaches when (on the Constraints page)`}.
+          {result.rules > 0 && `, ${result.rules} rules keeping who teaches when (on the Constraints page)`}
+          {result.shorter > 0 && `, shorter days for ${result.shorter} ${result.shorter === 1 ? 'grade' : 'grades'}`}.
           {result.kept_as_version && (
             <>
               {' '}Last year’s timetable is kept as Version {result.kept_as_version.version} ({result.kept_as_version.lessons}{' '}
@@ -317,6 +318,9 @@ function StepBody({ step, preview, answers, setAnswers, removed = [], setRemoved
           <p className="text-xs text-slate-600">
             Your week isn’t set up yet, so we’ll use last year’s:{' '}
             {preview.week.days.map((d) => DAY_NAMES[d]).join(', ')}, {preview.week.periods} periods a day
+            {Object.keys(preview.week.day_periods || {}).length > 0
+              ? ` (${Object.entries(preview.week.day_periods).map(([d, n]) => `${DAY_NAMES[d]} ${n}`).join(', ')})`
+              : ''}
             {preview.week.breaks?.length > 0
               ? `, with ${preview.week.breaks.map((b) => `${b.name.toLowerCase()} after period ${b.after}`).join(' and ')}`
               : ''}

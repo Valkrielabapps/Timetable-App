@@ -1863,8 +1863,13 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
     tables = []
     days = sorted({d for b in blocks for d in b["days"]})
     periods = max((n for b in blocks for (_, n) in b["cells"]), default=0)
-    bells = next((b["bells"] for b in blocks if b.get("bells")), {})
-    breaks = next((b["breaks"] for b in blocks if b.get("breaks")), [])
+    # The bell times and breaks most sections have (the primary and senior
+    # school can ring differently - timetable_reader says so).
+    def commonest(key):
+        seen = Counter(json.dumps(b[key], sort_keys=True) for b in blocks if b.get(key))
+        return json.loads(seen.most_common(1)[0][0]) if seen else None
+    bells = {int(k): v for k, v in (commonest("bells") or {}).items()}
+    breaks = commonest("breaks") or []
     for b in blocks:
         per: dict[str, Counter] = {}
         n_cells = Counter()
@@ -1889,7 +1894,8 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
                        "class_teacher": (staff_match(_lk(b["class_teacher"]), None) or display(_lk(b["class_teacher"])))
                        if b["class_teacher"] else "",
                        "week": {"days": days, "periods": periods, "bell_times": bells, "breaks": breaks},
-                       "lessons": lessons, "unread": unread.get(id(b), [])})
+                       "lessons": lessons, "unread": unread.get(id(b), []),
+                       "own_bells": {int(k): v for k, v in (b.get("bells") or {}).items()}})
     return tables
 
 

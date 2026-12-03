@@ -578,13 +578,18 @@ def read_timetable(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] 
             t["week"] = {**(t.get("week") or {}), "cycle": True}
     sections = [{"label": t["label"], "class_teacher": t.get("class_teacher") or "",
                  "lessons": t.get("lessons") or []} for t in tables]
+    day_periods = short_days(sections, tables[0].get("week") or {})
+    if day_periods:
+        for t in tables:
+            t["week"] = {**(t.get("week") or {}), "day_periods": day_periods}
     week = dict(tables[0].get("week") or {})
     blocks = find_blocks(sections)
     out = {"tables": tables, "sections": sections, "week": week, "view": view,
            "blocks": blocks, "fixed": find_fixed(sections, week),
            "same_names": same_names(sections, blocks, staff)}
     asked = {n["name"] for n in out["same_names"]}
-    out["checks"] = unreadable(tables) + clashes(sections, out["blocks"], asked) + (
+    out["grade_days"] = grade_days(sections, week)
+    out["checks"] = unreadable(tables) + bells_differ(tables) + clashes(sections, out["blocks"], asked) + (
         cross_check(sections, from_teachers, staff) if from_teachers and view == "class" else [])
     for t in tables:
         t["block_items"] = _plain_items(t, out["blocks"])
@@ -862,6 +867,99 @@ def find_fixed(sections: list[dict], week: dict) -> list[dict]:
 
 
 _DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def _day_ends(sections: list[dict]) -> dict[str, dict[int, int]]:
+    """{section label: {day: its last period with a lesson}}."""
+    out: dict[str, dict[int, int]] = {}
+    for s in sections:
+        ends: dict[int, int] = {}
+        for l in s["lessons"]:
+            ends[l["day"]] = max(ends.get(l["day"], 0), int(l["period"]))
+        out[s["label"]] = ends
+    return out
+
+
+def short_days(sections: list[dict], week: dict) -> dict[int, int]:
+    """Days the whole school finished early - a Saturday of 4 periods in a
+    week of 9: {day: periods}, only for the days shorter than the rest. A
+    last period that's free in one section isn't a short day, so a file with
+    one section needs the day two or more periods shorter."""
+    full = int(week.get("periods") or 0)
+    if not full:
+        return {}
+    ends = _day_ends(sections)
+    out = {}
+    for d in week.get("days") or []:
+        n = max((e.get(d, 0) for e in ends.values()), default=0)
+        if 0 < n < full and (len(ends) >= 2 or full - n >= 2):
+            out[int(d)] = n
+    return out
+
+
+def grade_days(sections: list[dict], week: dict) -> list[dict]:
+    """Grades whose day ended before the school's - every section of the grade
+    finishing at the same period, earlier than the school does that day:
+    [{"grade": "I", "periods_per_day": 6, "by_day": {5: 3}, "sections": [...]}].
+    A grade with a single section needs it two periods shorter, so a free
+    last period isn't taken for a shorter day."""
+    full = int(week.get("periods") or 0)
+    if not full:
+        return []
+    school = {int(d): (week.get("day_periods") or {}).get(d, (week.get("day_periods") or {}).get(str(d), full))
+              for d in week.get("days") or []}
+    ends = _day_ends(sections)
+    by_grade: dict[str, list[str]] = defaultdict(list)
+    for s in sections:
+        by_grade[_grade_of_label(s["label"])].append(s["label"])
+    out = []
+    for grade, labels in by_grade.items():
+        per_day = {}
+        for d, school_n in school.items():
+            got = {ends[lab].get(d, 0) for lab in labels}
+            if len(got) != 1:
+                break   # sections of the grade end at different times: free periods, not a shorter day
+            n = got.pop()
+            per_day[d] = n
+        else:
+            if not per_day or not any(0 < n < school[d] for d, n in per_day.items()):
+                continue
+            if len(labels) == 1 and not any(school[d] - n >= 2 for d, n in per_day.items() if n):
+                continue
+            usual = Counter(n for n in per_day.values() if n).most_common(1)
+            if not usual:
+                continue
+            p = usual[0][0]
+            by_day = {d: n for d, n in per_day.items() if n != p}
+            if p >= full and not by_day:
+                continue
+            out.append({"grade": grade, "periods_per_day": p, "by_day": by_day, "sections": labels})
+    return out
+
+
+def bells_differ(tables: list[dict]) -> list[str]:
+    """Parts of the school ringing different bells: the week takes the times
+    most sections have, and the school is told which differ."""
+    seen: dict[str, list[str]] = defaultdict(list)
+    times: dict[str, dict] = {}
+    for t in tables:
+        b = t.get("own_bells") or {}
+        if b:
+            k = repr(sorted(b.items()))
+            seen[k].append(t["label"])
+            times[k] = b
+    if len(seen) < 2:
+        return []
+    main = max(seen, key=lambda k: len(seen[k]))
+    others = [k for k in seen if k != main]
+
+    def first(k):
+        b = times[k]
+        return f"period 1 at {b[min(b)].split('-')[0]}" if b else ""
+    named = "; ".join(f"{', '.join(seen[k][:3])}{'…' if len(seen[k]) > 3 else ''} ({first(k)})" for k in others[:3])
+    return [f"Bell times differ between parts of the school. The week uses the ones most classes have "
+            f"({first(main)}); these ring differently: {named}. Rivelle keeps one set of bell times, so check "
+            "the period times in Setup."]
 
 
 def unreadable(tables: list[dict]) -> list[str]:
