@@ -122,6 +122,26 @@ def test_an_only_ban_on_the_named_days_is_flipped():
     assert "Tuesday" in fixed.sentence and "Wednesday" not in fixed.sentence
 
 
+def test_a_ban_on_the_days_a_teacher_teaches_is_flipped():
+    week5 = [(d, o, None, False) for d in range(5) for o in range(1, 10)]
+    wrong = _parsed({"form": "count", "scope": [], "selector": {"teachers": ["Subha"], "subjects": ["C.T", "H.W"],
+                     "class_groups": ["4 A"], "days": [2, 3, 4]}, "relation": "==", "value": 0})
+    fixed = P._sanity(wrong, "In IV A, Subha teaches C.T and H.W on Monday, Tuesday and Friday.", week5)
+    assert fixed.rule.form.selector.days == (2, 3)
+    # Read right already: left alone.
+    right = _parsed({"form": "count", "scope": [], "selector": {"teachers": ["Subha"], "subjects": ["C.T"],
+                     "days": [2, 3]}, "relation": "==", "value": 0})
+    assert P._sanity(right, "Subha teaches C.T on Monday, Tuesday and Friday", week5) is right
+    # A negative sentence names the banned days.
+    neg = _parsed({"form": "count", "scope": [], "selector": {"teachers": ["Subha"], "subjects": ["C.T"],
+                   "days": [2, 3]}, "relation": "==", "value": 0})
+    assert P._sanity(neg, "Subha doesn't teach C.T on Wednesday or Thursday", week5) is neg
+    # Not about who teaches: left as read.
+    half = _parsed({"form": "count", "scope": [], "selector": {"days": [4], "period_orders": [6, 7, 8, 9]},
+                    "relation": "==", "value": 0})
+    assert P._sanity(half, "Friday is a half day", week5) is half
+
+
 def test_a_correct_only_ban_is_left_alone():
     right = _parsed({"form": "count", "scope": [], "selector": {"teachers": ["Mrs. Rao"], "days": [4, 5]},
                      "relation": "==", "value": 0})

@@ -1361,6 +1361,12 @@ _ONLY_WORDS = re.compile(r"\bonly\b|\bsirf\b|\bbas\b|\bexclusively\b|\brestricte
 # days are the banned ones ("free on Mon and Tue only", "off only on Fridays").
 _AWAY_WORDS = re.compile(r"\bfree\b|\boff\b|\bleave\b|\babsent\b|\bunavailable\b|\bnot (?:available|there|come)"
                          r"|\bcan'?t\b|\bcannot\b|\bno classes\b|\bholiday\b|\bnahi\b", re.IGNORECASE)
+# A sentence that says who teaches something on given days, with no negative
+# in it ("In IV A, Subha teaches C.T on Monday, Tuesday and Friday"): the named
+# days are the ALLOWED ones, exactly as with "only".
+_GIVES_WORDS = re.compile(r"\bteach(?:es|ing)?\b|\btakes?\b|\bhandles?\b|\bcomes?\b|\bgets?\b", re.IGNORECASE)
+_NEGATIVE_WORDS = re.compile(r"\bno\b|\bnot\b|n'?t\b|\bnever\b|\bavoid|\bwithout\b|\bexcept\b|\bother than\b"
+                             r"|\bapart from\b|\bbesides\b|\bnahi\b|\bmat\b|\bbut\b", re.IGNORECASE)
 _DISTINCT_CLASS_WORDS = re.compile(r"different|diff\b|distinct|separate|\bsections?\b|\bvarious\b", re.IGNORECASE)
 
 
@@ -1375,7 +1381,9 @@ def _sanity(result: "IRParse", text: str, periods) -> "IRParse":
     2. "Only". "Mary maam comes only on Mon Wed Fri" came back banning Wed and
        Fri - the days she DOES come. When a sentence says "only", names days,
        and the rule bans some of those same days, the ban is flipped to the days
-       not named.
+       not named. The same goes for a sentence that just says who teaches
+       something on given days: "Subha teaches C.T on Mon, Tue and Fri" came
+       back banning Wed, Thu and Fri.
     """
     from dataclasses import replace as _replace
     from app.services.constraint_ir import Balance, Count, Span
@@ -1397,8 +1405,11 @@ def _sanity(result: "IRParse", text: str, periods) -> "IRParse":
         changed = True
 
     form = rule.form
+    allowed_days_named = _ONLY_WORDS.search(text) or (
+        _GIVES_WORDS.search(text) and not _NEGATIVE_WORDS.search(text)
+        and isinstance(form, Count) and not form.selector.period_orders and not form.selector.period_positions)
     if isinstance(form, Count) and form.selector.days and form.relation in ("==", "<=") and form.value == 0 \
-            and _ONLY_WORDS.search(text) and not _AWAY_WORDS.search(text):
+            and allowed_days_named and not _AWAY_WORDS.search(text):
         named = _days_named(text)
         banned = set(form.selector.days)
         if named and banned & named:
