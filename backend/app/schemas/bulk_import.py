@@ -40,6 +40,11 @@ class BulkPreviewOut(BaseModel):
     # See app/services/smart_import.py:make_questions.
     questions: list[dict] = []
     new_subjects: list[str] = []
+    # A subject list: the school's subjects now, so each row can say whether
+    # it's already here or new as the school edits it; and whether the AI
+    # took part (False: read by the built-in rules alone).
+    existing_subjects: list[str] = []
+    used_ai: bool | None = None
 
 
 class BulkCommitIn(BaseModel):

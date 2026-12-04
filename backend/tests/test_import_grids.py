@@ -48,9 +48,12 @@ def test_a_grid_and_stream_columns_become_a_table_per_class():
 def test_the_subjects_import_reads_every_subject_once():
     rows, info = smart_rows("subjects", "a.docx", DOC, ai=NoAI())
     names = [r["name"] for r in rows]
-    for want in ("English", "Tamil", "Maths", "Physics", "Chemistry", "Physical Education", "Biology",
+    for want in ("English", "Tamil", "Maths", "Physics", "Chemistry", "Biology",
                  "Economics", "Accountancy", "Artificial Intelligence", "Class Teacher Period"):
         assert want in names
+    # "GAME" is usually Physical Education, but some schools timetable both:
+    # kept as typed and asked about, Yes making it Physical Education.
+    assert "GAME" in names and info["doubtful_items"]["GAME"] == ["Physical Education"]
     assert len(names) == len({n.lower() for n in names})
     assert not {"TOTAL", "CLASS", "I", "VI", "NEET"} & set(names)
 
