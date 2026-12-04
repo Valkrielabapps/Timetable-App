@@ -96,7 +96,7 @@ def test_a_grid_per_teacher_is_turned_into_each_sections_week():
         + tgrid("Anu", [["", "VI A/SCI", "VI B/SCI"]] * 5)
     r = read_timetable(read_sheets("t.xlsx", xlsx(("Sheet1", rows))))
     assert r["view"] == "teacher"
-    by = {t["label"]: {s: (n, w) for s, n, w in t["items"]} for t in r["tables"]}
+    by = {t["label"]: {s: (n, w.strip()) for s, n, w in t["items"]} for t in r["tables"]}
     assert by["Class VI A"]["Maths"] == ("5", "Kavitha Rao") and by["Class VI A"]["SCI"] == ("5", "Anu")
     assert by["Class VI B"]["ENGLISH"] == ("5", "Tgt: English 1")
 

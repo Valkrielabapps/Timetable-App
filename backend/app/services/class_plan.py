@@ -136,11 +136,28 @@ def _school(db: Session, school_id: int) -> dict:
     }
 
 
-def _subject_name(raw: str, school_subjects: list[str], aliases: dict[str, str] | None = None) -> str:
+def _subject_name(raw: str, school_subjects: list[str], aliases: dict[str, str] | None = None,
+                  verbatim: bool = False) -> str:
+    """verbatim: the file is a timetable a program printed from a school's
+    own setup (Rivelle's export): its subject names are the school's own,
+    kept exactly ("EVS" stays EVS)."""
     by_norm = {_norm(s): s for s in school_subjects}
     if _norm(raw) in by_norm:
         return by_norm[_norm(raw)]
-    return _rule_subjects([raw], school_subjects, aliases)[raw][0] if _concept(raw) else raw.strip()
+    if verbatim:
+        return re.sub(r"\s+", " ", raw.strip())
+    if not _concept(raw):
+        return raw.strip()
+    meant = _rule_subjects([raw], school_subjects, aliases)[raw][0]
+    # A subject written out in full ("Social Science") keeps the file's name
+    # unless the school already has it under another ("Social Studies");
+    # only a short form ("SST", "Maths") takes the usual full name.
+    words = [w for w in re.split(r"[\s&]+", raw.strip()) if w]
+    full = not raw.strip().isupper() and (len(_key(raw)) >= 6 or len(words) >= 2) and all(
+        len(re.sub(r"[^A-Za-z]", "", w)) >= 3 or w.lower() in ("&", "and", "of") for w in words)
+    if full and _norm(meant) not in by_norm:
+        return re.sub(r"\s+", " ", raw.strip())
+    return meant
 
 
 def _one_name(subjects: list[str]) -> str:
@@ -225,7 +242,8 @@ def _timetable_part(reading: dict, out_tables: list[dict], subject_names: list[s
     from app.services.timetable_reader import grade_number, section_of
 
     def names_for(code: str) -> list[str]:
-        return list(dict.fromkeys(_subject_name(x, subject_names, aliases) for x in _split_subjects(code))) or [code]
+        return list(dict.fromkeys(_subject_name(x, subject_names, aliases, bool(reading.get("verbatim")))
+                                  for x in _split_subjects(code))) or [code]
 
     by_label = {t["label"]: t for t in out_tables}
     blocks = []
@@ -234,10 +252,16 @@ def _timetable_part(reading: dict, out_tables: list[dict], subject_names: list[s
                 if lab in by_label]
         if not secs:
             continue
-        options = [{"subject": names_for(o["subject"])[0], "teacher": o.get("teacher") or ""} for o in b["options"]]
+        options = [{"subject": names_for(o["subject"])[0], "teacher": o.get("teacher") or "",
+                    **({"sections": o["sections"]} if o.get("sections") else {}),
+                    **({"teachers": o["teachers"]} if o.get("teachers") else {})} for o in b["options"]]
         lang = _concept(b["code"]) in ("lang2", "lang3")
         subjects = list(dict.fromkeys(o["subject"] for o in options))
         name = f"{secs[0][0]} {subjects[0] if lang else ' / '.join(subjects)}"
+        if b.get("named"):
+            # The block's own name, written over its groups in the file;
+            # with the grade in front where the name doesn't say it.
+            name = b["name"] if re.search(r"\d|\b(?:grade|class|std)\b", b["name"], re.I) else f"{secs[0][0]} {b['name']}"
         # "ELECTIVES" with nobody named: the timetable says when, not what.
         generic = len(subjects) == 1 and _key(b["code"]) in _GENERIC_BLOCKS and not any(o["teacher"] for o in options)
         blocks.append({"id": f"b{n}", "name": name[:60], "periods": b["periods"], "sections": secs,
@@ -346,8 +370,14 @@ def _timetable_part(reading: dict, out_tables: list[dict], subject_names: list[s
             "suggested": "yes",
             "note": "You can change this later in Setup, under shorter days.",
         })
+    def each(code: str) -> list[str]:
+        """A block cell's subjects in order, one per teacher (Tamil, Tamil, Hindi)."""
+        return [names_for(x)[0] for x in code.split("/") if x.strip()]
+
     lessons = {sec["label"]: [{"day": l["day"], "period": l["period"], "subjects": names_for(l["subject"]),
-                               "code": l["subject"], "teachers": l.get("teachers") or []} for l in sec["lessons"]]
+                               "code": l["subject"], "teachers": l.get("teachers") or [],
+                               **({"each": each(l["subject"])} if "/" in l["subject"] else {})}
+                              for l in sec["lessons"]]
                for sec in reading.get("sections") or [] if sec["label"] in by_label}
     if lessons:
         questions.append({
@@ -536,6 +566,7 @@ def build_preview(db: Session, school_id: int, filename: str, content: bytes,
         from app.services.timetable_reader import read_timetable
         reading = read_timetable(tt_sheets, staff)
     use_blocks = bool(reading and reading.get("blocks"))
+    verbatim = bool(reading and reading.get("verbatim"))
     if not tables:
         raise ValueError("Couldn't find the periods for each class in this file. It can read a table per class "
                          "(Subjects, Periods, Teacher), a grid with classes down one side and subjects across "
@@ -560,7 +591,7 @@ def build_preview(db: Session, school_id: int, filename: str, content: bytes,
         if t.get("class_teacher"):
             raw_people.setdefault(t["class_teacher"], None)
         for _, _, cell in (t.get("block_items", t["items"]) if use_blocks else t["items"]):
-            for p in _split_people(cell) + [x for x in re.split(r"\s*/\s*", cell) if _key(x) in _CLASS_TEACHER]:
+            for p in _split_people(cell) + [x for x in re.split(r"\s*[/\n]\s*", cell) if _key(x) in _CLASS_TEACHER]:
                 raw_people.setdefault(p, None)
     people: dict[str, dict] = {}
     for raw in raw_people:
@@ -617,7 +648,8 @@ def build_preview(db: Session, school_id: int, filename: str, content: bytes,
         for j, (subj_cell, per_cell, teacher_cell) in enumerate(items_src):
             periods = _periods(per_cell)
             # "PT/Games" is one subject spelt two ways, not two subjects.
-            subjects = list(dict.fromkeys(_subject_name(x, subject_names, known_forms["subject"]) for x in _split_subjects(subj_cell)))
+            subjects = list(dict.fromkeys(_subject_name(x, subject_names, known_forms["subject"], verbatim)
+                                          for x in _split_subjects(subj_cell)))
             if not subjects:
                 continue
             if periods == 0:
@@ -627,14 +659,14 @@ def build_preview(db: Session, school_id: int, filename: str, content: bytes,
                 if _norm(x) not in {_norm(y) for y in subject_names} and x not in new_subjects:
                     new_subjects.append(x)
             ppl = list(dict.fromkeys(
-                _split_people(teacher_cell) + [x for x in re.split(r"\s*/\s*", teacher_cell) if _key(x) in _CLASS_TEACHER]
+                _split_people(teacher_cell) + [x for x in re.split(r"\s*[/\n]\s*", teacher_cell) if _key(x) in _CLASS_TEACHER]
             ))
             item = {"id": f"{tid}.{j}", "raw": subj_cell, "subjects": subjects, "periods": periods, "teachers": ppl}
             if len(subjects) > 1:
                 # The same combined entry in several classes is asked once.
                 sig = (_norm(re.sub(r"\s+", "", subj_cell)), tuple(_norm(p) for p in ppl), periods)
                 group = combined.setdefault(sig, {"qid": f"combined:{len(combined)}", "raw": subj_cell.strip(),
-                                                  "teachers": teacher_cell.strip(), "ppl": ppl, "periods": periods,
+                                                  "teachers": teacher_cell.strip().replace("\n", " / "), "ppl": ppl, "periods": periods,
                                                   "subjects": subjects, "labels": []})
                 group["labels"].append(t["label"])
                 item["q"] = group["qid"]
@@ -724,7 +756,8 @@ def build_preview(db: Session, school_id: int, filename: str, content: bytes,
         })
 
     splits = _teacher_splits(reading, out_tables, use_blocks, questions) if reading else []
-    questions += _short_code_questions(new_subjects, out_tables, subject_names)
+    if not verbatim:
+        questions += _short_code_questions(new_subjects, out_tables, subject_names)
     timetable_part = _timetable_part(reading, out_tables, subject_names, s["grades"], known_forms["subject"],
                                      questions) if reading else None
     if reading:
@@ -1234,14 +1267,22 @@ def _commit_timetable_part(db, school_id, plan, part, answers, created, subject,
             if t:
                 for g in groups:
                     qualify(t, sub, g.grade)
+            # A group two teachers took turns at shares its periods between them.
+            shared = [w for w in (teacher(x) for x in o.get("teachers") or []) if isinstance(w, Teacher)]
+            for w in shared:
+                for g in groups:
+                    qualify(w, sub, g.grade)
             seen[o["subject"]] += 1
             label = (o.get("teacher") or f"Group {seen[o['subject']]}") if same[o["subject"]] > 1 else None
-            for g in groups:
-                # The block's periods, not a common subject's as well.
-                db.query(SubjectRequirement).filter(
-                    SubjectRequirement.class_group_id == g.id, SubjectRequirement.subject_id == sub.id).delete()
+            # A section's own periods of the same subject (PE twice a week
+            # for everyone, and PE as an elective too) were counted outside
+            # the block's periods (timetable_reader._plain_items), so both stay.
+            members = [group_of_label[lab].id for lab in o.get("sections") or [] if lab in group_of_label]
             options.append(ElectiveOption(subject_id=sub.id, preferred_teacher_id=t.id if t else None,
-                                          label=label[:60] if label else None))
+                                          allowed_teacher_ids=[w.id for w in shared] if len(shared) > 1 else None,
+                                          label=label[:60] if label else None,
+                                          # Only some sections' students in this group (Beaula's Tamil: 7 A, 7 D).
+                                          class_group_ids=members if members and len(members) < len(groups) else None))
         block = ElectiveBlock(school_id=school_id, class_group_id=groups[0].id, name=b["name"][:60],
                               periods_per_week=periods, options=options)
         block.linked_sections = groups[1:]
@@ -1316,7 +1357,23 @@ def _commit_timetable_part(db, school_id, plan, part, answers, created, subject,
                     continue
                 block = in_block.get((lab, int(l["day"]), int(l["period"])))
                 if block is not None:
+                    # Who took each group that period, as the file says (a
+                    # shared group: whichever of its teachers it was).
+                    took = {}
+                    for nm, tn in zip(l.get("each") or l.get("subjects") or [], l.get("teachers") or []):
+                        w = teacher(who_for(tn, l.get("code") or "", lab))
+                        if isinstance(w, Teacher):
+                            took.setdefault(subject(nm).id, []).append(w.id)
                     for opt in block.options:
+                        if opt.class_group_ids and g.id not in opt.class_group_ids:
+                            continue
+                        mine = [x for x in took.get(opt.subject_id, [])
+                                if x == opt.preferred_teacher_id or x in (opt.allowed_teacher_ids or [])]
+                        if mine:
+                            db.add(TimetableEntry(timetable_id=tt.id, class_group_id=g.id, subject_id=opt.subject_id,
+                                                  teacher_id=mine[0], period_id=pid, elective_block_id=block.id,
+                                                  elective_option_id=opt.id))
+                            continue
                         db.add(TimetableEntry(timetable_id=tt.id, class_group_id=g.id, subject_id=opt.subject_id,
                                               teacher_id=opt.preferred_teacher_id, period_id=pid,
                                               elective_block_id=block.id, elective_option_id=opt.id))

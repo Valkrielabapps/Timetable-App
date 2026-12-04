@@ -1537,11 +1537,54 @@ def _subject_then_name(t: str) -> tuple[str, list[str]] | None:
 
 
 def _split_cell(text: str) -> tuple[str, list[str]]:
+    """_read_cell, then a subject's last word given back to it where a narrow
+    column wrapped it onto the teacher's line: "Class Teacher" over "Period
+    Joseph Krishnan" is the Class Teacher Period, by Joseph Krishnan."""
+    subj, who = _read_cell(text)
+    if subj and subj != "?" and who:
+        words = who[0].split()
+        if len(words) >= 2:
+            longer = f"{subj} {words[0]}"
+            # "Period", "Science", "Lab", "Studies": a subject's word, never a name.
+            if words[0].lower().strip(".") in _NOT_NAMES - {"and", "of", "the", "class", "teacher", "free"}:
+                return longer, [" ".join(words[1:])] + who[1:]
+    return subj, who
+
+
+def block_heading(text: str) -> str:
+    """The block's own name over its groups in one cell ("SECOND LANGUAGE"
+    over Tamil / Beaula / Hindi / Sabina), or ""."""
+    lines = [x.strip() for x in str(text or "").replace("\xa0", " ").split("\n") if x.strip()]
+    if len(lines) < 4 or "-" in text:
+        return ""
+    for skip in (1, 2, 3):
+        rest = lines[skip:]
+        if len(rest) < 4 or len(rest) % 2 or any(_name_like(x) for x in lines[:skip]):
+            continue
+        pairs = [(rest[i], rest[i + 1]) for i in range(0, len(rest) - 1, 2)]
+        if all(_name_like(t) and not _name_like(sj) for sj, t in pairs):
+            return " ".join(lines[:skip])
+    return ""
+
+
+def _read_cell(text: str) -> tuple[str, list[str]]:
     """"BIO-ROS,BHAG" -> ("BIO", ["ROS", "BHAG"]); "BHAGYA" -> ("", ["BHAGYA"]);
     "Maths (Mrs. Rao)", "Maths" over "K. Rao", "Maths/K. Rao" -> the subject
     and the teacher. Options of a block ("Tamil/Hindi") stay one value."""
     raw = text.replace("\xa0", " ").strip()
     lines = [x.strip() for x in raw.split("\n") if x.strip()]
+    # A block written out: its name, then each group's subject and teacher -
+    # "SECOND LANGUAGE" / "Tamil" / "Beaula" / "Hindi" / "Sabina".
+    # The name may be wrapped over two or three lines in a narrow column
+    # ("GRADE 10 SECOND" / "LANGUAGE"), so try it one, two or three long.
+    if len(lines) >= 4 and "-" not in raw:
+        for skip in (0, 1, 2, 3):
+            rest = lines[skip:]
+            if len(rest) < 4 or len(rest) % 2 or any(_name_like(x) for x in lines[:skip]):
+                continue
+            pairs = [(rest[i], rest[i + 1]) for i in range(0, len(rest) - 1, 2)]
+            if all(_name_like(t) and not _name_like(sj) for sj, t in pairs):
+                return "/".join(sj for sj, _ in pairs), [_TITLE.sub("", t).strip(" .") for _, t in pairs]
     # A line break only separates subject and teacher when nothing else does:
     # "MATHEMATICS-Mrs." over "Sangeetha Nair" is one cell wrapped in a PDF.
     if len(lines) >= 2 and not re.search(r"[-–(]", raw) and _name_like(lines[-1]):
@@ -1553,15 +1596,10 @@ def _split_cell(text: str) -> tuple[str, list[str]]:
     if len(lines) >= 2 and not re.search(r"[-–(]", raw) and _subjectish(lines[0]) and not _subjectish(lines[1]):
         return lines[0].strip(" ."), _people(" ".join(lines[1:]))
     # "No teacher yet" / "TBA" under a subject: the subject, nobody teaching it.
-    if len(lines) >= 2 and re.fullmatch(r"(?i)no teacher(?: yet)?|tba|tbd|vacant|not assigned|-+", lines[-1]):
+    if len(lines) >= 2 and re.fullmatch(r"(?i)\(?\s*(?:no teacher(?: yet)?|tba|tbd|vacant|not assigned|-+)\s*\)?",
+                                        lines[-1]):
         return " ".join(lines[:-1]).strip(" ."), []
-    # A block written out: its name, then each group's subject and teacher -
-    # "SECOND LANGUAGE" / "Tamil" / "Beaula" / "Hindi" / "Sabina".
-    if len(lines) >= 4 and "-" not in raw:
-        rest = lines[1:] if len(lines) % 2 == 1 else lines
-        pairs = [(rest[i], rest[i + 1]) for i in range(0, len(rest) - 1, 2)]
-        if len(pairs) >= 2 and all(_name_like(t) and not _name_like(sj) for sj, t in pairs):
-            return "/".join(sj for sj, _ in pairs), [_TITLE.sub("", t).strip(" .") for _, t in pairs]
+
     # The subject on its line(s) and the teacher on the last: "H.W" over
     # "Persis", "Environmental" / "Science" / "Krithika" (Rivelle's own
     # export, and most printed grids) - even when the subject is a code
@@ -1626,8 +1664,21 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
         return []
     from collections import Counter
 
+    # A staff name with a slash or comma in it ("Kalkath/Joseph", one entry
+    # on the school's list) is one teacher, not two.
+    joined_names = {re.sub(r"\s*([/,&])\s*", r"\1", (p.get("name") or "").strip().lower()): p["name"].strip()
+                    for p in staff or [] if re.search(r"[/,&]", p.get("name") or "")}
+
     def parts(v):
-        return v if isinstance(v, tuple) else _split_cell(v)
+        if isinstance(v, tuple):
+            return v
+        subj, who = _split_cell(v)
+        if len(who) >= 2 and joined_names:
+            for sep in ("/", ",", "&"):
+                one = joined_names.get(sep.join(w.strip().lower() for w in who))
+                if one:
+                    return subj, [one]
+        return subj, who
     # Who appears as a teacher anywhere ("BIO-BHAGYA"), so a name alone in a
     # cell ("BHAGYA") can be told from a subject alone ("ELECTIVES").
     known = set()
@@ -1644,6 +1695,7 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
     # Every cell as (section, subject code, teacher spellings).
     raw = []
     slot_of = []  # (day, period) of each raw cell, in step with raw
+    heading_of = []  # a block's own name written over its groups, in step with raw
     unread: dict[int, list] = {}  # cells that couldn't be read, per block
     for b in blocks:
         last = {}
@@ -1663,6 +1715,7 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
             if subj:
                 raw.append((b, subj, who))
                 slot_of.append((day, n))
+                heading_of.append(block_heading(text) if isinstance(text, str) else "")
     # Subject codes: rare typos join a common spelling ("BIP" -> "BIO",
     # "EN 2" -> "ENG 2").
     codes = Counter(_ck(s) for _, s, _ in raw)
@@ -1678,7 +1731,12 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
 
     code_of = {}
     for c in codes:
-        better = [d for d in codes if d != c and digits(c) == digits(d) and (
+        # A block's groups written out ("Tamil/Hindi", "Tamil/Tamil/Hindi")
+        # are never a typo of each other: each lists its own teachers.
+        if "/" in spelt.get(c, c):
+            code_of[c] = c
+            continue
+        better = [d for d in codes if d != c and "/" not in spelt.get(d, d) and digits(c) == digits(d) and (
             (codes[d] >= 3 * codes[c] and (_close(c, d) or (
                 len(c) >= 3 and len(d) >= 3 and abs(len(c) - len(d)) == 1 and (c in d or d in c) and c[:1] == d[:1])))
             or (digits(c) and len(letters(d)) > len(letters(c)) and letters(d).startswith(letters(c))
@@ -1881,14 +1939,16 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
             names = final_names(code, raws, who, use_votes=True)
             per.setdefault(code, Counter()).update(names)
             lessons.append({"day": slot_of[i][0], "period": slot_of[i][1], "subject": spelt.get(code, code.upper()),
-                            "teachers": list(dict.fromkeys(names))})
+                            "teachers": names if len(names) == len(code.split("/")) else list(dict.fromkeys(names)),
+                            **({"heading": heading_of[i]} if heading_of[i] else {})})
         grade, sec = b["section"]
         if grade.isdigit():
             grade = next(r for r, n in _ROMAN_N.items() if n == int(grade)).upper()
         items = []
         for code, n in n_cells.items():
             teachers = [t for t, _ in per[code].most_common()]
-            items.append((spelt.get(code, code.upper()), str(n), "/".join(teachers)))
+            # One teacher a line: a name may have a slash in it ("Kalkath/Joseph").
+            items.append((spelt.get(code, code.upper()), str(n), "".join(f"{t}\n" for t in teachers)))
         tables.append({"label": f"Class {grade} {sec}", "items": items, "by_teacher": False,
                        "timetable": True,
                        "class_teacher": (staff_match(_lk(b["class_teacher"]), None) or display(_lk(b["class_teacher"])))
@@ -1968,8 +2028,12 @@ def plan_tables(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] | N
 
 
 def _split_people(cell: str) -> list[str]:
+    """"Zareena/Shallu", "A, B & C"; one a line when the cell has line breaks
+    (a timetable's teachers, where a name may hold a slash)."""
     out = []
-    for p in re.split(r"\s*(?:/|,|&|\band\b|\+)\s*", cell):
+    # (a timetable's teachers end each name with a line break, even one alone)
+    pieces = cell.split("\n") if "\n" in cell else re.split(r"\s*(?:/|,|&|\band\b|\+)\s*", cell)
+    for p in pieces:
         p = p.strip(" .-")
         if p and _key(p) not in _NOT_A_TEACHER and not is_label(p):
             out.append(p)

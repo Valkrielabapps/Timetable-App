@@ -64,23 +64,23 @@ def test_every_section_its_periods_teachers_and_class_teacher():
     _, tables = plan_tables(read_sheets("t.xlsx", FILE))
     by = {t["label"]: t for t in tables}
     assert set(by) == {"Class XI A", "Class X A", "Class I A", "Class II B"}
-    xi = {s: (n, w) for s, n, w in by["Class XI A"]["items"]}
+    xi = {s: (n, w.strip()) for s, n, w in by["Class XI A"]["items"]}
     assert by["Class XI A"]["class_teacher"] == "Rosee"
-    assert xi["BIO"][0] == "5" and set(xi["BIO"][1].split("/")) == {"Rosee", "Bhagya"}  # "BHAGYA" alone continues the lab; "BIP" is BIO
+    assert xi["BIO"][0] == "5" and set(xi["BIO"][1].split()) == {"Rosee", "Bhagya"}  # "BHAGYA" alone continues the lab; "BIP" is BIO
     assert xi["MAT"] == ("6", "Deva")  # "DEV" is Deva
     assert xi["PHY"] == ("4", "Karthigai")  # "KARTHI" too
     assert xi["ENG"] == ("4", "Vijaya Geetha")  # "V'G": her initials
     assert xi["ELECTIVES"] == ("1", "")  # a subject alone, not a teacher
-    xa = {s: (n, w) for s, n, w in by["Class X A"]["items"]}
+    xa = {s: (n, w.strip()) for s, n, w in by["Class X A"]["items"]}
     assert by["Class X A"]["class_teacher"] == "Vijaya Geetha"
     assert xa["ENG 2"] == ("3", "Sofia")  # "EN-2" is "ENG-2"
     assert xa["SOC"] == ("6", "Vinothini")
-    assert xa["GAME"][1] == "Kalkath/Joseph"  # "KAL,JO" from the same subject elsewhere
+    assert xa["GAME"][1].split("\n") == ["Kalkath", "Joseph"]  # "KAL,JO" from the same subject elsewhere
     assert sum(int(n) for n, _ in xa.values()) == 24  # the unreadable cell is left out
-    ia = {s: (n, w) for s, n, w in by["Class I A"]["items"]}
+    ia = {s: (n, w.strip()) for s, n, w in by["Class I A"]["items"]}
     assert ia["MAT"] == ("5", "Swathy") and ia["EVS"] == ("5", "Krithika") and ia["H.W"] == ("5", "Persis")
     assert by["Class II B"]["class_teacher"] == "Blessy"
-    assert {s: w for s, _, w in by["Class II B"]["items"]}["HIN"] == "Parameshwari"
+    assert {s: w.strip() for s, _, w in by["Class II B"]["items"]}["HIN"] == "Parameshwari"
     week = by["Class I A"]["week"]
     assert (week["days"], week["periods"]) == ([0, 1, 2, 3, 4], 5)
 

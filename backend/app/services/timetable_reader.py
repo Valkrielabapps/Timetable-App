@@ -47,6 +47,7 @@ _LEGEND = re.compile(rf"\(?\s*((?:{_GRADE}\s*)?[A-Z]{{1,3}}\s*\d{{1,2}})\s*[-–
                      r"([A-Za-z][A-Za-z .&]*(?:\s*/\s*[A-Za-z][A-Za-z .&]*)+)\s*\)?")
 _POST = re.compile(r"\b(?:PRT|TGT|PGT|PET|PTI|LIB(?:RARIAN)?|HM|VP)\b\s*[:(\-]?\s*([A-Za-z][A-Za-z .&]*?)\s*\d*\s*\)?\s*$",
                    re.I)
+_SCHEDULE = re.compile(r"\bteaching\s+schedule\b", re.I)
 _CLASS_TEACHER = re.compile(r"(?:class\s*teacher|teacher'?s?\s*name|tr'?s\s*name|c\.?\s*t\.?)\s*[-–:]*\s*(.+)$", re.I)
 
 
@@ -246,6 +247,12 @@ def _blank(row: list[str]) -> bool:
     return not any(v.strip() for v in row if v)
 
 
+def _title_rows(rows, start, end) -> list[list[str]]:
+    """The rows above a grid, each as its own non-empty cells (a heading
+    cell and the school's name in the far corner stay apart)."""
+    return [[v.strip() for v in r if v and v.strip()] for r in rows[start:end] if not _blank(r)]
+
+
 def _title_lines(rows, start, end) -> list[str]:
     return [" ".join(v.strip() for v in r if v and v.strip()) for r in rows[start:end] if not _blank(r)]
 
@@ -417,8 +424,9 @@ def find_grids(sheets: list[tuple[str, list[list[str]]]]) -> list[dict]:
                 masters = _master(rows, i, days_at)
                 if masters:
                     above = _title_lines(rows, last_end, i)
+                    above_rows = _title_rows(rows, last_end, i)
                     for g in masters:
-                        g.update(title=above + g["title"], sheet=title, legend=legend)
+                        g.update(title=above + g["title"], title_rows=above_rows + [g["title"]], sheet=title, legend=legend)
                         grids.append(g)
                     last_end = i = masters[-1]["end"]
                     continue
@@ -429,6 +437,7 @@ def find_grids(sheets: list[tuple[str, list[list[str]]]]) -> list[dict]:
                     found = _days_down(rows, i, cols)
             if found:
                 found.update(title=_title_lines(rows, last_end, i) + ([found["corner"]] if found["corner"] else []),
+                             title_rows=_title_rows(rows, last_end, i),
                              sheet=title, legend=legend)
                 grids.append(found)
                 last_end = i = found["end"]
@@ -445,7 +454,21 @@ def _is_teacher_grid(g: dict) -> bool:
     return bool(vals) and hits >= 0.6 * len(vals)
 
 
-def _class_teacher(lines: list[str]) -> str:
+def _class_teacher(lines: list[str], rows: list[list[str]] | None = None) -> str:
+    """From the lines above a grid. Where one cell holds the whole "Class
+    teacher: X" and the line runs on into the next cell (the school's name in
+    the far corner), the cell's name is the one."""
+    name = _class_teacher_in(lines)
+    for r in rows or []:
+        for c in r:
+            if _CLASS_TEACHER.search(c):
+                own = _class_teacher_in([c])
+                if own and (not name or (name != own and name.startswith(own))):
+                    return own
+    return name
+
+
+def _class_teacher_in(lines: list[str]) -> str:
     from app.services.smart_import import _TITLED
 
     for ln in lines:
@@ -541,6 +564,31 @@ def read_timetable(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] 
     from app.services.smart_import import _ck, _timetables_from, _timetable_blocks
 
     grids = find_grids(sheets)
+    # A teacher's own page in a timetable a program printed (Rivelle's
+    # "Teaching schedule"): its title is the teacher's full name - the
+    # surest staff list there is, so "Vidya" stays Vidya when Vidya Bose
+    # teaches too. Its cells repeat the class pages, so it isn't read twice.
+    schedules = [g for g in grids if any(_SCHEDULE.search(ln) for ln in g["title"])]
+    staff = list(staff or [])
+    listed = {re.sub(r"\s+", " ", (p.get("name") or "")).strip().lower() for p in staff}
+    for g in schedules:
+        rows = [r for r in (g.get("title_rows") or [[ln] for ln in g["title"]]) if r]
+        at = next((i for i, r in enumerate(rows) if any(_SCHEDULE.search(c) for c in r)), None)
+        if at is None:
+            continue
+        cell = next(c for c in rows[at] if _SCHEDULE.search(c))
+        # "Vidya Bose - Teaching Schedule" on one line, or the name on the
+        # line above (the first cell of it: the far corner holds the brand).
+        name = re.sub(r"\s*[-–:]\s*$", "", cell[:_SCHEDULE.search(cell).start()]).strip()
+        if not name and at:
+            name = rows[at - 1][0]
+        name = re.sub(r"\s+", " ", name).strip()
+        if name and name.lower() not in listed and len(name) <= 60:
+            subs = list(dict.fromkeys(v.split("\n")[0].strip() for v in g["cells"].values()
+                                      if v and v.strip().lower() != "free"))
+            staff.append({"name": name, "subjects": subs[:4]})
+            listed.add(name.lower())
+    grids = [g for g in grids if g not in schedules]
     class_grids = [g for g in grids if not _is_teacher_grid(g)]
     teacher_grids = [g for g in grids if _is_teacher_grid(g)]
 
@@ -565,7 +613,7 @@ def read_timetable(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] 
         if not sec or sec in seen:
             continue
         seen.add(sec)
-        block = {"section": sec, "class_teacher": _class_teacher(g["title"]), "cells": cells,
+        block = {"section": sec, "class_teacher": _class_teacher(g["title"], g.get("title_rows")), "cells": cells,
                  "days": set(g["days"]), "bells": g["bells"], "breaks": g["breaks"], "sure": True}
         blocks.append(block)
         by_section[sec] = block
@@ -598,7 +646,7 @@ def read_timetable(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] 
             t["week"] = {**(t.get("week") or {}), "day_periods": day_periods}
     week = dict(tables[0].get("week") or {})
     blocks = find_blocks(sections)
-    out = {"tables": tables, "sections": sections, "week": week, "view": view,
+    out = {"tables": tables, "sections": sections, "week": week, "view": view, "verbatim": bool(schedules),
            "blocks": blocks, "fixed": find_fixed(sections, week),
            "same_names": same_names(sections, blocks, staff)}
     asked = {n["name"] for n in out["same_names"]}
@@ -689,7 +737,7 @@ def _plain_items(table: dict, blocks: list[dict]) -> list[tuple[str, str, str]]:
             continue
         count[l["subject"]] += 1
         who[l["subject"]].update(l.get("teachers") or [])
-    return [(code, str(n), "/".join(t for t, _ in who[code].most_common())) for code, n in count.items()]
+    return [(code, str(n), "".join(f"{t}\n" for t, _ in who[code].most_common())) for code, n in count.items()]
 
 
 # ------------------------------------------------------ blocks, fixed, checks
@@ -761,38 +809,98 @@ def _same_block_codes(codes: set[str]) -> dict[str, str]:
 def find_blocks(sections: list[dict]) -> list[dict]:
     """A language or elective taught at once to a whole grade: the same block
     code ("2LN", "TAM/HIN", a legend's options, "ELECTIVES") at the same
-    periods in each of the grade's sections that have it."""
-    from app.services.smart_import import _ck
+    periods in each of the grade's sections that have it.
 
-    # One block spelt several ways ("Bio/M", "BIOLOGY/MATHEMATICS"): codes
-    # whose subjects are one within the other are one block.
-    codes = {l["subject"] for s in sections for l in s["lessons"] if _blockish(l["subject"])}
-    same = _same_block_codes(codes)
-    by: dict[tuple, dict] = {}
+    Where a cell names each group's teacher ("Tamil / Beaula / Hindi /
+    Sabina"), the groups are the subject-and-teacher pairs, and each group's
+    students come from the sections whose cells name it: 7 A shows Beaula's
+    Tamil group and Sabina's Hindi, 7 D all four groups, so Beaula's group is
+    7 A and 7 D."""
+    by_grade: dict[str, list] = defaultdict(list)
     for s in sections:
-        grade = _grade_of_label(s["label"])
-        per: dict[str, list] = defaultdict(list)
-        for l in s["lessons"]:
-            if _blockish(l["subject"]):
-                per[same[l["subject"]]].append(l)
-        for key, ls in per.items():
-            slots = tuple(sorted((l["day"], l["period"]) for l in ls))
-            rec = by.setdefault((grade, key, slots), {"code": key, "grade": grade, "sections": [],
-                                                      "slots": slots, "teachers": []})
-            rec["sections"].append(s["label"])
-            for l in ls:
-                rec["teachers"] += [t for t in l.get("teachers") or [] if t not in rec["teachers"]]
+        by_grade[_grade_of_label(s["label"])].append(s)
+    by: dict[tuple, dict] = {}
+    for grade, secs in by_grade.items():
+        # One block spelt several ways in one grade ("Bio/M", "BIOLOGY/
+        # MATHEMATICS"; Tamil/Hindi in 7 A, Tamil/Tamil/Tamil/Hindi in 7 D):
+        # codes whose subjects are one within the other are one block. Only
+        # within a grade: Grade 6's two groups are not Grade 10's three.
+        codes = {l["subject"] for s in secs for l in s["lessons"] if _blockish(l["subject"])}
+        same = _same_block_codes(codes)
+        for s in secs:
+            per: dict[str, list] = defaultdict(list)
+            for l in s["lessons"]:
+                if _blockish(l["subject"]):
+                    per[same[l["subject"]]].append(l)
+            for key, ls in per.items():
+                slots = tuple(sorted({(l["day"], l["period"]) for l in ls}))
+                rec = by.setdefault((grade, key, slots), {"code": key, "grade": grade, "sections": [],
+                                                          "slots": slots, "teachers": [], "pairs": {},
+                                                          "pair_slots": defaultdict(set), "headings": Counter()})
+                rec["sections"].append(s["label"])
+                for l in ls:
+                    subs = [x.strip() for x in l["subject"].split("/") if x.strip()]
+                    ts = l.get("teachers") or []
+                    if l.get("heading"):
+                        rec["headings"][l["heading"]] += 1
+                    if len(subs) > 1 and len(ts) == len(subs):
+                        for sub, t in zip(subs, ts):
+                            rec["pairs"].setdefault((sub, t), set()).add(s["label"])
+                            rec["pair_slots"][(sub, t)].add((l["day"], l["period"]))
+                    else:
+                        rec["teachers"] += [t for t in ts if t not in rec["teachers"]]
+    # A section whose students all take one group shows that group alone
+    # at the block's periods ("Biology / Lavanya" in 12 B while 12 A and 12 C
+    # show Biology and Maths): it is in the block, not an ordinary lesson.
+    for (grade, key, slots), rec in by.items():
+        if not rec["pairs"] or rec["teachers"]:
+            continue
+        for s in by_grade[grade]:
+            if s["label"] in rec["sections"]:
+                continue
+            at = {(l["day"], l["period"]): l for l in s["lessons"]}
+            found = {(at[sl]["subject"], (at[sl].get("teachers") or [""])[0]) if sl in at else None for sl in slots}
+            if len(found) == 1 and None not in found and next(iter(found)) in rec["pairs"]:
+                rec["sections"].append(s["label"])
+                rec["pairs"][next(iter(found))].add(s["label"])
     out = []
     for (grade, key, slots), rec in by.items():
         subjects = [x.strip() for x in rec["code"].split("/") if x.strip()] if "/" in rec["code"] else [rec["code"]]
-        if len(subjects) > 1 and len(rec["teachers"]) == len(subjects):
+        if rec["pairs"] and not rec["teachers"]:
+            everyone = set(rec["sections"])
+            # Two teachers of one subject never in the block at the same time
+            # (Computer Science: Priyanka on some days, Vignesh on the others)
+            # are one group sharing its periods, not two groups.
+            merged: dict = {}
+            for (sub, t), labs in rec["pairs"].items():
+                mine = rec["pair_slots"][(sub, t)]
+                home = next((k for k, v in merged.items() if k[0] == sub and v["sections"] == labs
+                             and not any(mine & rec["pair_slots"][(sub, x)] for x in v["teachers"])), None)
+                if home is None:
+                    merged[(sub, t)] = {"teachers": [t], "sections": labs}
+                else:
+                    merged[home]["teachers"].append(t)
+            options = []
+            for (sub, _), v in merged.items():
+                opt = {"subject": sub, "teacher": v["teachers"][0] if len(v["teachers"]) == 1 else ""}
+                if len(v["teachers"]) > 1:
+                    opt["teachers"] = v["teachers"]
+                if v["sections"] != everyone:
+                    opt["sections"] = [lab for lab in rec["sections"] if lab in v["sections"]]
+                options.append(opt)
+        elif len(subjects) > 1 and len(rec["teachers"]) == len(subjects):
             options = [{"subject": s, "teacher": t} for s, t in zip(subjects, rec["teachers"])]
         elif len(subjects) > 1:
             options = [{"subject": s, "teacher": ""} for s in subjects]
         else:
             options = [{"subject": subjects[0], "teacher": t} for t in rec["teachers"]] or [
                 {"subject": subjects[0], "teacher": ""}]
-        out.append({"name": _block_name(rec["code"], grade), "code": rec["code"], "grade": grade,
+        heading = rec["headings"].most_common(1)[0][0] if rec["headings"] else ""
+        # "GRADE 7 SECOND LANGUAGE" reads better as Grade 7 Second Language;
+        # a code like "BIO/CS" stays as it is.
+        wordy = heading.isupper() and any(len(w) > 3 and w.isalpha() for w in heading.split())
+        name = (heading.title() if wordy else heading) if heading else _block_name(rec["code"], grade)
+        out.append({"name": name, "code": rec["code"], "grade": grade, "named": bool(heading),
                     "sections": rec["sections"], "periods": len(slots), "slots": [list(x) for x in slots],
                     "options": options})
     return out + _taught_together(sections)

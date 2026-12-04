@@ -749,7 +749,12 @@ def _school_grids_with_meta(data: dict) -> list:
     kinds = []
     for cg in data["class_groups"]:
         if _has_content(_grid_rows(data, data["entries_by_class_period"], cg.id, mode="section")):
-            kinds.append((_class_group_label(cg), "Class timetable", data["entries_by_class_period"], cg.id, "section"))
+            ct = data["teachers_by_id"].get(cg.class_teacher_id) if cg.class_teacher_id else None
+            # The class teacher under the heading: for whoever reads it, and
+            # so the file read back in (Start from last year's timetable)
+            # knows who it is.
+            kinds.append((_class_group_label(cg), f"Class timetable  ·  Class teacher: {ct.name}" if ct else
+                          "Class timetable", data["entries_by_class_period"], cg.id, "section"))
     for t in data["teachers"]:
         if _has_content(_grid_rows(data, data["entries_by_teacher_period"], t.id, mode="teacher")):
             kinds.append((t.name, "Teaching schedule", data["entries_by_teacher_period"], t.id, "teacher"))
