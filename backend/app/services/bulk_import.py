@@ -90,7 +90,11 @@ def _int_or_none(value: str) -> int | None:
 
 
 def import_subjects(db: Session, school_id: int, rows: list[dict]) -> BulkImportResult:
-    """Expected columns: name (required), required_room_type (optional)."""
+    """Expected columns: name (required), required_room_type (optional).
+
+    A blank room type leaves a saved one as it is: a list of names with no
+    room column (or a row that just doesn't say) mustn't wipe out the lab a
+    subject was given earlier. A room type is cleared on the subject itself."""
     result = BulkImportResult()
     existing = {s.name.lower(): s for s in db.query(Subject).filter(Subject.school_id == school_id).all()}
 
@@ -103,7 +107,8 @@ def import_subjects(db: Session, school_id: int, rows: list[dict]) -> BulkImport
 
         match = existing.get(name.lower())
         if match:
-            match.required_room_type = required_room_type
+            if required_room_type:
+                match.required_room_type = required_room_type
             result.updated += 1
         else:
             subject = Subject(school_id=school_id, name=name, required_room_type=required_room_type)

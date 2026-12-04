@@ -95,9 +95,17 @@ export default function InfoTip({ label, children, className = '' }) {
           setPinned((p) => !p)
         }}
         onKeyDown={(e) => e.key === 'Escape' && (setPinned(false), setHover(false))}
-        className="inline-flex h-4 w-4 flex-none items-center justify-center rounded-full border border-slate-300 text-[10px] font-semibold leading-none text-slate-500 hover:border-slate-500 hover:text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1"
+        // Sized in em so it follows the text it sits beside (about 85% of it,
+        // never under 12px); the invisible ::before keeps a finger-sized
+        // target on phones. The "i" is drawn, not typed, so it's centred
+        // whatever the font's spacing.
+        className="relative inline-flex h-[0.85em] min-h-3 w-[0.85em] min-w-3 flex-none items-center justify-center rounded-full text-slate-400 before:absolute before:-inset-2 before:content-[''] hover:text-slate-700 focus:outline-none focus-visible:text-slate-700 focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1"
       >
-        i
+        <svg viewBox="0 0 16 16" width="100%" height="100%" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="7.25" stroke="currentColor" strokeWidth="1.5" />
+          <circle cx="8" cy="4.9" r="1.05" fill="currentColor" />
+          <path d="M8 7.4v4.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
       </button>
       <span
         ref={box}

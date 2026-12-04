@@ -192,12 +192,26 @@ def commit_subjects_import(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Save the rows the school saw in the preview, as they were shown."""
+    """Save the rows the school saw in the preview, as they were shown -
+    and only what a subject has: its name and room type. A row that can't be
+    a subject is named back to the school, never dropped without a word."""
     school_id = payload.school_id
     require_school_access(db, current_user, school_id, min_role="admin")
-    rows = payload.rows
+    rows, skipped = [], []
+    for r in payload.rows:
+        name = (r.get("name") or "").strip()
+        room = (r.get("required_room_type") or "").strip()
+        if not name:
+            skipped.append("A row with no subject name was skipped.")
+        elif len(name) > 100:
+            skipped.append(f"“{name[:40]}…” is longer than 100 characters, so it was skipped.")
+        elif len(room) > 100:
+            skipped.append(f"“{name}”: its room type is longer than 100 characters, so it was skipped.")
+        else:
+            rows.append({"name": name, "required_room_type": room})
     new_subjects = []
     result = import_subjects(db, school_id, rows)
+    result.errors = skipped + result.errors
     # The short forms its answers confirmed, never asked about again.
     if payload.remember:
         short_forms.remember_many(db, school_id, payload.remember, source="subjects")

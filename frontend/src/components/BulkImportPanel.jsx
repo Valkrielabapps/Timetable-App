@@ -2,20 +2,22 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { reportImport } from '../lib/samBus'
 import AskSamButton from './AskSamButton'
-import InfoTip from './InfoTip'
 
 const RESOURCES = {
   subjects: {
     label: 'Subjects',
     columns: 'name, required_room_type',
-    smart: 'Upload the subject list you already have, as an Excel sheet, CSV or Word document, in any layout. We find the subject names and room types ourselves, and show you what we found before anything is saved.',
+    smart: 'Upload your subject list as Excel, CSV, a Word document, a PDF or a photo, in any layout. You check what we found before anything is saved.',
+    // What the reader takes (app/services/smart_import.py:read_sheets). PDFs
+    // and photos are read by the AI, on plans that include it.
+    accept: '.csv,.xlsx,.xls,.docx,.txt,.pdf,.png,.jpg,.jpeg,.webp',
   },
   rooms: { label: 'Rooms', columns: 'name, capacity, room_type' },
   teachers: {
     label: 'Teachers',
     columns: 'name, email, max_periods_per_week, qualified_subjects, qualified_grades (empty = every grade)',
-    note: 'A teacher who is already here keeps what they teach: the file adds its subjects and grades to theirs. Remove one on the teacher\u2019s own row.',
-    smart: 'Upload the staff list you already have, as an Excel sheet, CSV or Word document, in any layout. We find the names, subjects, classes and workload ourselves, even from a grid of ticks, match spellings like \u201cMaths\u201d and \u201cStd 9\u201d to yours, and add any subject that isn\u2019t here yet. You see it all before anything is saved.',
+    note: 'Teachers already here keep their subjects; the file only adds to them.',
+    smart: 'Upload your staff list as Excel, CSV or a Word document, in any layout. We pick out names, subjects, classes and workload, and you check it all before anything is saved.',
   },
   'class-groups': { label: 'Class groups (sections)', columns: 'name, grade, student_count' },
 }
@@ -105,7 +107,7 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [givenFile])
 
-  async function handleCommit(rows, remember = []) {
+  async function handleCommit(rows, remember = [], leftOut = 0) {
     setSaving(true)
     setError(null)
     try {
@@ -114,7 +116,7 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
         ? await api.bulkImportCommit(resource, schoolId, rows, remember)
         : await api.bulkImportCommit(resource, schoolId, rows)
       // Keep how it was read alongside what was saved.
-      setResult({ ...res, sheet: preview.sheet, read_as: preview.read_as, matched: preview.matched })
+      setResult({ ...res, sheet: preview.sheet, read_as: preview.read_as, matched: preview.matched, left_out: leftOut })
       reportImport({ what, stage: 'saved', ok: true, notes: res.errors })
       setPreview(null)
       if (onImported) await onImported()
@@ -128,13 +130,11 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
 
   return (
     <div className="rounded-lg border border-slate-200 p-4">
-      <h3 className="flex items-center gap-1.5 text-sm font-medium">
-        Bulk import {meta.label.toLowerCase()}
-        <InfoTip label={`Bulk import ${meta.label.toLowerCase()}`}>
-          {meta.smart ?? 'Upload a CSV or Excel file to add or update many at once instead of one at a time.'}
-          {meta.note && <span className="mt-1.5 block">{meta.note}</span>}
-        </InfoTip>
-      </h3>
+      <h3 className="text-sm font-medium">Bulk import {meta.label.toLowerCase()}</h3>
+      <p className="mt-1 text-xs text-slate-500">
+        {meta.smart ?? 'Upload a CSV or Excel file to add or update many at once.'}
+        {meta.note && <> {meta.note}</>}
+      </p>
 
       <form onSubmit={handleUpload} className="mt-3 flex flex-wrap items-center gap-2">
         {/* The native file input renders as plain text in some browsers,
@@ -145,7 +145,7 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
         <input
           type="file"
           id={`bulk-import-file-${resource}`}
-          accept={meta.smart ? '.csv,.xlsx,.docx,.pdf,.png,.jpg,.jpeg,.webp' : '.csv,.xlsx'}
+          accept={meta.accept ?? (meta.smart ? '.csv,.xlsx,.docx,.pdf,.png,.jpg,.jpeg,.webp' : '.csv,.xlsx')}
           disabled={uploading || saving}
           onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           className="sr-only"
@@ -195,6 +195,7 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
         <div className="mt-3 rounded-md bg-slate-50 p-3 text-xs">
           <p className="font-medium text-slate-700">
             {result.created} created, {result.updated} updated
+            {result.left_out > 0 && `, ${result.left_out} left out by you`}
             {result.errors.length > 0 && `, ${result.errors.length} row(s) skipped`}
           </p>
           {result.read_as?.length > 0 && (
@@ -283,12 +284,23 @@ function ImportPreview({ preview, saving, onImport, onCancel }) {
   const remember = questions.flatMap((q) => (answers[q.id] === undefined ? [] : q.options[answers[q.id]].remember || []))
   const doubtful = new Set(preview.doubtful)
   const notes = preview.row_notes
-  const shown = rows
-    .map((row, i) => ({ row, i, notes: notes[i] || [] }))
-    .filter(({ i, notes: n }) => i < FIRST_ROWS || n.length > 0)
-    .slice(0, FIRST_ROWS + 12)
-  const hidden = preview.total - shown.length
+  // A subject list is shown whole, and each row can be renamed or left out.
+  const [names, setNames] = useState({})
+  const [left, setLeft] = useState(() => new Set())
+  const edited = useMemo(
+    () => rows.map((r, i) => (names[i] === undefined ? r : { ...r, name: names[i] })),
+    [rows, names],
+  )
+  const keep = teachers ? rows : edited.filter((r, i) => !left.has(i) && (r.name || '').trim())
+  const shown = teachers
+    ? rows
+      .map((row, i) => ({ row, i, notes: notes[i] || [] }))
+      .filter(({ i, notes: n }) => i < FIRST_ROWS || n.length > 0)
+      .slice(0, FIRST_ROWS + 12)
+    : []
+  const hidden = teachers ? preview.total - shown.length : 0
   const what = teachers ? 'teacher' : 'subject'
+  const count = teachers ? preview.total : keep.length
 
   return (
     <section aria-label="Check before importing" className="mt-3 rounded-md border border-slate-200 bg-white p-3 text-xs">
@@ -300,6 +312,12 @@ function ImportPreview({ preview, saving, onImport, onCancel }) {
         <p className="mt-1 text-slate-600">
           {source(preview.sheet) ? `From ${source(preview.sheet)}, taking ` : 'Taking '}
           {preview.read_as.join(', ')}.
+        </p>
+      )}
+      {preview.used_ai === false && (
+        <p className="mt-1 rounded-md bg-slate-50 px-2 py-1.5 text-slate-700">
+          Read with the built-in rules only: the AI wasn&rsquo;t available just now. Short forms the rules don&rsquo;t know
+          are kept as typed, so check the names below and fix any, or try again in a little while.
         </p>
       )}
       {preview.matched.length > 0 && (
@@ -375,7 +393,25 @@ function ImportPreview({ preview, saving, onImport, onCancel }) {
         </div>
       )}
 
-      <div className="mt-2 overflow-x-auto">
+      {!teachers && (
+        <SubjectRows
+          rows={edited}
+          notes={notes}
+          existing={preview.existing_subjects || []}
+          pending={new Set(questions.filter((q) => answers[q.id] === undefined)
+            .flatMap((q) => q.options.flatMap((o) => o.edits.map((e) => e.row))))}
+          left={left}
+          onRename={(i, name) => setNames((m) => ({ ...m, [i]: name }))}
+          onLeave={(i, out) => setLeft((s) => {
+            const next = new Set(s)
+            if (out) next.add(i)
+            else next.delete(i)
+            return next
+          })}
+        />
+      )}
+
+      {teachers && <div className="mt-2 overflow-x-auto">
         <table className="w-full text-left">
           <thead className="text-slate-500">
             <tr>
@@ -414,20 +450,20 @@ function ImportPreview({ preview, saving, onImport, onCancel }) {
           </tbody>
         </table>
         {hidden > 0 && <p className="mt-1 text-slate-500">and {plural(hidden, 'more row')}.</p>}
-      </div>
+      </div>}
 
       <div className="mt-3 flex gap-2">
         <button
           type="button"
-          onClick={() => onImport(rows, remember)}
-          disabled={saving || preview.total === 0 || unanswered > 0}
+          onClick={() => (teachers ? onImport(rows, remember) : onImport(keep, remember, preview.total - keep.length))}
+          disabled={saving || count === 0 || unanswered > 0}
           className="rounded-md bg-neutral-900 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-neutral-700 disabled:opacity-50"
         >
           {saving
             ? 'Importing…'
             : unanswered > 0
               ? `Answer ${unanswered === 1 ? 'the question' : `${unanswered} questions`} to import`
-              : `Import ${plural(preview.total, what)}`}
+              : `Import ${plural(count, what)}`}
         </button>
         <button
           type="button"
@@ -439,5 +475,79 @@ function ImportPreview({ preview, saving, onImport, onCancel }) {
         </button>
       </div>
     </section>
+  )
+}
+
+const STATUS = {
+  here: { text: 'Already here', cls: 'bg-slate-100 text-slate-700', tip: 'Matches a subject the school already has' },
+  new: { text: 'New', cls: 'bg-emerald-50 text-emerald-800', tip: 'Will be added as a new subject' },
+  suggested: { text: 'Suggested', cls: 'bg-sky-100 text-sky-900', tip: 'Answer the question above to settle it' },
+  out: { text: 'Left out', cls: 'bg-slate-100 text-slate-500', tip: 'Won’t be imported' },
+}
+
+/**
+ * A subject list's rows, every one of them: whether each is a subject
+ * already here, a new one or a suggestion still to answer, its notes, and
+ * a name the school can fix or a tick to leave it out. What's ticked, as
+ * named here, is exactly what Import saves.
+ */
+function SubjectRows({ rows, notes, existing, pending, left, onRename, onLeave }) {
+  const here = new Set(existing.map(norm))
+  const kept = rows.filter((r, i) => !left.has(i) && (r.name || '').trim())
+  const times = {}
+  for (const r of kept) times[norm(r.name)] = (times[norm(r.name)] || 0) + 1
+  return (
+    <div className="mt-2 max-h-96 overflow-auto rounded-md border border-slate-100">
+      <table className="w-full text-left">
+        <thead className="sticky top-0 bg-white text-slate-500">
+          <tr>
+            <th className="w-8 py-1 pl-2 font-medium"><span className="sr-only">Import</span></th>
+            <th className="py-1 pr-3 font-medium">Subject</th>
+            <th className="py-1 pr-3 font-medium">Room type</th>
+            <th className="py-1 pr-2 font-medium">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => {
+            const out = left.has(i)
+            const name = row.name || ''
+            const status = out ? 'out' : pending.has(i) ? 'suggested' : here.has(norm(name)) ? 'here' : 'new'
+            const twice = !out && name.trim() && times[norm(name)] > 1
+            const n = [...(notes[i] || []), ...(twice ? ['Also on another row: saved once'] : [])]
+            return (
+              <tr key={i} className={`border-t border-slate-100 align-top ${out ? 'opacity-60' : n.length ? 'bg-amber-50' : ''}`}>
+                <td className="py-1 pl-2">
+                  <input
+                    type="checkbox"
+                    aria-label={`Import ${name || `row ${i + 1}`}`}
+                    checked={!out}
+                    onChange={(e) => onLeave(i, !e.target.checked)}
+                  />
+                </td>
+                <td className="py-1 pr-3 text-slate-800">
+                  <input
+                    aria-label={`Name of row ${i + 1}`}
+                    value={name}
+                    disabled={out}
+                    maxLength={100}
+                    onChange={(e) => onRename(i, e.target.value)}
+                    className="w-full min-w-[10rem] rounded border border-transparent px-1 py-0.5 hover:border-slate-300 focus:border-neutral-900 focus:outline-none disabled:bg-transparent"
+                  />
+                  {n.map((note) => (
+                    <div key={note} className="px-1 text-amber-800">{note}</div>
+                  ))}
+                </td>
+                <td className="py-1 pr-3">{row.required_room_type || '—'}</td>
+                <td className="py-1 pr-2">
+                  <span title={STATUS[status].tip} className={`whitespace-nowrap rounded px-1.5 py-0.5 font-medium ${STATUS[status].cls}`}>
+                    {STATUS[status].text}
+                  </span>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
   )
 }
