@@ -2,20 +2,19 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { reportImport } from '../lib/samBus'
 import AskSamButton from './AskSamButton'
-import InfoTip from './InfoTip'
 
 const RESOURCES = {
   subjects: {
     label: 'Subjects',
     columns: 'name, required_room_type',
-    smart: 'Upload the subject list you already have, as an Excel sheet, CSV or Word document, in any layout. We find the subject names and room types ourselves, and show you what we found before anything is saved.',
+    smart: 'Upload your subject list as Excel, CSV or a Word document, in any layout. You check what we found before anything is saved.',
   },
   rooms: { label: 'Rooms', columns: 'name, capacity, room_type' },
   teachers: {
     label: 'Teachers',
     columns: 'name, email, max_periods_per_week, qualified_subjects, qualified_grades (empty = every grade)',
-    note: 'A teacher who is already here keeps what they teach: the file adds its subjects and grades to theirs. Remove one on the teacher\u2019s own row.',
-    smart: 'Upload the staff list you already have, as an Excel sheet, CSV or Word document, in any layout. We find the names, subjects, classes and workload ourselves, even from a grid of ticks, match spellings like \u201cMaths\u201d and \u201cStd 9\u201d to yours, and add any subject that isn\u2019t here yet. You see it all before anything is saved.',
+    note: 'Teachers already here keep their subjects; the file only adds to them.',
+    smart: 'Upload your staff list as Excel, CSV or a Word document, in any layout. We pick out names, subjects, classes and workload, and you check it all before anything is saved.',
   },
   'class-groups': { label: 'Class groups (sections)', columns: 'name, grade, student_count' },
 }
@@ -128,13 +127,11 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
 
   return (
     <div className="rounded-lg border border-slate-200 p-4">
-      <h3 className="flex items-center gap-1.5 text-sm font-medium">
-        Bulk import {meta.label.toLowerCase()}
-        <InfoTip label={`Bulk import ${meta.label.toLowerCase()}`}>
-          {meta.smart ?? 'Upload a CSV or Excel file to add or update many at once instead of one at a time.'}
-          {meta.note && <span className="mt-1.5 block">{meta.note}</span>}
-        </InfoTip>
-      </h3>
+      <h3 className="text-sm font-medium">Bulk import {meta.label.toLowerCase()}</h3>
+      <p className="mt-1 text-xs text-slate-500">
+        {meta.smart ?? 'Upload a CSV or Excel file to add or update many at once.'}
+        {meta.note && <> {meta.note}</>}
+      </p>
 
       <form onSubmit={handleUpload} className="mt-3 flex flex-wrap items-center gap-2">
         {/* The native file input renders as plain text in some browsers,

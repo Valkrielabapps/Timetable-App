@@ -1022,7 +1022,10 @@ function PlanSection({
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h4 className="flex items-center gap-1.5 text-base font-medium">This section's plan<InfoTip label="This section's plan">How many periods/week this section needs of each subject, and who teaches it here.</InfoTip></h4>
+          <h4 className="text-base font-medium">This section's plan</h4>
+          <p className="mt-1 text-sm text-slate-500">
+            How many periods/week this section needs of each subject, and who teaches it here.
+          </p>
         </div>
         {!readOnly && (
           <button
