@@ -195,10 +195,15 @@ def _short_code_questions(new_subjects: list[str], out_tables: list[dict], subje
             (x.replace(".", "").replace(" ", "").isupper() or len(k) <= 3)
 
     where: dict[str, list] = defaultdict(list)
+    taught_by: dict[str, set] = defaultdict(set)   # subject -> its teachers in the file
+    teaches: dict[str, Counter] = defaultdict(Counter)   # teacher -> subjects, how often
     for t in out_tables:
         for it in t["items"]:
             for x in it["subjects"]:
                 where[x].append(t["grade"])
+                for p in it.get("teachers") or []:
+                    taught_by[x].add(p)
+                    teaches[p][x] += 1
     known = list(dict.fromkeys(list(subject_names) + [x for x in new_subjects if not short(x)]))
     out = []
     for x in new_subjects:
@@ -215,6 +220,21 @@ def _short_code_questions(new_subjects: list[str], out_tables: list[dict], subje
         if len(k) >= 3:
             cands += [_CONCEPT_NAMES[c] for a, c in _SUBJECT_ALIASES.items()
                       if len(a) == len(k) and sum(p != q for p, q in zip(a, k)) == 1 and c in _CONCEPT_NAMES]
+        # The code's own letters: "M" Mathematics, "SS" Social Science (initials).
+        def fits(name):
+            words = [w for w in re.split(r"[^A-Za-z]+", name) if w]
+            initials = "".join(w[0] for w in words).lower()
+            return _key(name).startswith(k) or initials == k or (len(k) >= 2 and initials.startswith(k))
+        lettered = [n for n in known if not short(n) and fits(n)]
+        # What the same teachers teach elsewhere in the file: "M (MEENA)" and
+        # Meena teaches Mathematics everywhere else, so M is Mathematics.
+        theirs = Counter()
+        for p in taught_by.get(x, ()):
+            for subj, n in teaches[p].items():
+                if subj != x and not short(subj):
+                    theirs[subj] += n
+        backed = [n for n, _ in theirs.most_common() if n in lettered]
+        cands = backed + [n for n in lettered if n not in backed] + cands
         cands = list(dict.fromkeys(c for c in cands if _norm(c) != _norm(x)))[:4]
         grades = list(dict.fromkeys(where.get(x, [])))
         out.append({
@@ -224,8 +244,9 @@ def _short_code_questions(new_subjects: list[str], out_tables: list[dict], subje
                     "or keep it as a subject of its own.",
             "options": [{"key": f"is:{c}", "label": f"It's {c}"} for c in cands]
             + [{"key": "keep", "label": f"Keep “{x}” as its own subject"}],
-            "suggested": "keep",
-            "note": "Whatever you choose is remembered, so this school isn't asked again.",
+            "suggested": f"is:{backed[0]}" if backed else "keep",
+            "note": ("Suggested because the same teacher teaches it elsewhere in the file. " if backed else "")
+            + "Whatever you choose is remembered, so this school isn't asked again.",
         })
     return out
 

@@ -208,3 +208,28 @@ def test_a_new_teacher_taken_off_the_list_is_not_added(client, school):
         assert db.query(Teacher).filter_by(school_id=sid, name="Anil").count() == 1
     finally:
         db.close()
+
+
+def test_a_short_code_is_suggested_as_what_its_teacher_teaches_elsewhere(client):
+    """"M (MEENA)" in one class, and Meena teaches Mathematics in the others:
+    the question about "M" suggests Mathematics."""
+    from tests.test_smart_import import xlsx
+
+    days = ["Mon", "Tues", "Wed", "Thurs", "Frid"]
+
+    def grid(label, row):
+        rows = [[f"CLASS TEACHER: MRS.ROSE   {label}"], ["Days", 1, 2, 3, 4, 5]]
+        for d in days:
+            rows.append([d] + row)
+        return rows + [[]]
+    content = xlsx(("T", grid("VI A", ["Mathematics\n(Meena)", "English\n(Rose)", "Science\n(Arun)", "Tamil\n(Rani)",
+                                      "Hindi\n(Sabina)"])
+                    + grid("VII A", ["English\n(Mary)", "M (MEENA)", "Science\n(John)", "Tamil\n(Kala)",
+                                     "Hindi\n(Malar)"])))
+    _, h = signup(client)
+    sid = create_school(client, h)["id"]
+    r = client.post("/api/class-plan/preview", data={"school_id": sid}, headers=h,
+                    files={"file": ("t.xlsx", content, "application/octet-stream")})
+    assert r.status_code == 200, r.text
+    q = next(q for q in r.json()["questions"] if q["id"] == "code:M")
+    assert q["suggested"] == "is:Mathematics"
