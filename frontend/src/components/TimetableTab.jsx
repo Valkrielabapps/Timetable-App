@@ -521,6 +521,10 @@ export default function TimetableTab({
             {solved && !readOnly && (
               <button type="button" className="tw-btn" onClick={() => setReplaceOpen(true)}>Replace a teacher</button>
             )}
+            {/* Edit and Export stay on the right, also when the toolbar wraps
+                onto a second line. */}
+            {solved && (
+              <div className="tw-right">
             {solved && !readOnly && (
               <div className="tw-menuwrap">
                 <button type="button" className="tw-btn" aria-label="Describe an edit" title="Describe an edit in words" onClick={() => setMenu(menu === 'edit' ? null : 'edit')}>✦ Edit</button>
@@ -572,6 +576,8 @@ export default function TimetableTab({
                     </label>
                   </div>
                 )}
+              </div>
+            )}
               </div>
             )}
           </div>
