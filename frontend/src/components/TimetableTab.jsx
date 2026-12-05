@@ -491,7 +491,10 @@ export default function TimetableTab({
                 Last generation failed. See why
               </button>
             )}
-            <span className="tw-spacer" />
+            {/* Everything from here on sits on the right, together - also when the
+                toolbar wraps onto a second line (Edit and Export never end up
+                alone on the left). */}
+            <div className="tw-right">
             {solved && <span className="tw-count" data-testid="lessons-placed">{placedLessons} of {totalLessons} lessons placed</span>}
             {/* The plan has changed since this timetable was made: a button, not a
                 bar above the grid, so the workspace keeps its height. */}
@@ -521,10 +524,6 @@ export default function TimetableTab({
             {solved && !readOnly && (
               <button type="button" className="tw-btn" onClick={() => setReplaceOpen(true)}>Replace a teacher</button>
             )}
-            {/* Edit and Export stay on the right, also when the toolbar wraps
-                onto a second line. */}
-            {solved && (
-              <div className="tw-right">
             {solved && !readOnly && (
               <div className="tw-menuwrap">
                 <button type="button" className="tw-btn" aria-label="Describe an edit" title="Describe an edit in words" onClick={() => setMenu(menu === 'edit' ? null : 'edit')}>✦ Edit</button>
@@ -578,8 +577,7 @@ export default function TimetableTab({
                 )}
               </div>
             )}
-              </div>
-            )}
+            </div>
           </div>
         )}
       </div>
