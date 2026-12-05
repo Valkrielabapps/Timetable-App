@@ -82,6 +82,16 @@ async function toError(res) {
     return error;
   }
 
+  // 502/504: the server took too long to reply, or restarted, and the
+  // connection was cut on the way (Vercel's proxy or Railway's). The work may
+  // still have finished on the server, so the message says to check first.
+  if ([502, 503, 504].includes(res.status) && !(detail && detail !== res.statusText)) {
+    const error = new Error("The server took too long to reply. It may still have finished, so check before trying again.");
+    error.status = res.status;
+    error.timedOut = true;
+    return error;
+  }
+
   const error = new Error(`${res.status} ${detail}`);
   error.status = res.status;
   return error;

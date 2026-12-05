@@ -39,6 +39,8 @@ export default function ClassPlanImport({
   const [status, setStatus] = useState(null)
   const [undone, setUndone] = useState(null)
   const [dragging, setDragging] = useState(false)
+  // Saving was cut off on the way back (502/504): the import may have gone through.
+  const [cutOff, setCutOff] = useState(false)
 
   function loadStatus() {
     const p = api.classPlanStatus?.(schoolId)
@@ -93,13 +95,22 @@ export default function ClassPlanImport({
       const plan = removed.length ? { ...preview.plan, skip_teachers: removed } : preview.plan
       const res = await api.classPlanCommit(schoolId, plan, sent, file?.name)
       setResult(res)
+      setCutOff(false)
       setUndone(null)
       setPreview(null)
       loadStatus()
       reportImport({ what: title, stage: 'saved', ok: true })
       await onDone?.(res)
     } catch (err) {
-      setError(err.message)
+      // Cut off on the way back: the import may have finished. Asking for the
+      // status shows "Imported ... Undo" if it did.
+      setError(err.timedOut
+        ? 'The server took too long to reply. The import may still have finished: if “Imported …” appears below in a moment, it did; if not, press Fill in the plans again.'
+        : err.message)
+      if (err.timedOut) {
+        setCutOff(true)
+        loadStatus()
+      }
       reportImport({ what: title, stage: 'saving', ok: false, error: err.message })
     } finally {
       setSaving(false)
@@ -233,7 +244,7 @@ export default function ClassPlanImport({
         </p>
       )}
 
-      {!preview && lastImport && <UndoImport imp={lastImport} justNow={!!result} onUndo={() => undo(lastImport.id)} />}
+      {(!preview || cutOff) && lastImport && <UndoImport imp={lastImport} justNow={!!result} onUndo={() => undo(lastImport.id)} />}
 
       {preview && (
         <PreviewSteps

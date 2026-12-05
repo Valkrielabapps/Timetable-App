@@ -230,6 +230,21 @@ describe('filling in every class from the allotment sheet', () => {
     off()
   })
 
+  it('when saving is cut off on the way back, says it may have finished and shows the import if it did', async () => {
+    api.classPlanStatus.mockResolvedValueOnce(null)
+    api.classPlanPreview.mockResolvedValue({ ...PREVIEW, questions: [], checks: [], skipped: [], new_subjects: [] })
+    const cut = Object.assign(new Error('The server took too long to reply.'), { status: 502, timedOut: true })
+    api.classPlanCommit.mockRejectedValue(cut)
+    api.classPlanStatus.mockResolvedValue({ week: null, sections: 2, sections_with_plan: 2, teachers: 3, subjects: 3,
+      last_import: { id: 9, file_name: 'tt.pdf', created_at: '2026-12-05T09:00:00Z', undo_until: '2026-12-06T09:00:00Z', summary: {} } })
+    render(<ClassPlanImport schoolId={1} file={new File(['x'], 'tt.pdf')} />)
+    await screen.findByText(/We found plans for/)
+    toTheEnd()
+    fireEvent.click(screen.getByRole('button', { name: 'Fill in the plans' }))
+    expect(await screen.findByText(/may still have finished/)).toBeInTheDocument()
+    expect(await screen.findByText(/Imported “tt.pdf”/)).toBeInTheDocument()
+  })
+
   it('says why a file can’t be used', async () => {
     api.classPlanPreview.mockRejectedValue(new Error('Couldn’t find a table for each class in this file.'))
     render(<ClassPlanImport schoolId={1} file={new File(['x'], 'staff.csv')} />)

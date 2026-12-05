@@ -189,6 +189,7 @@ def school_state(db, sid: int, tt_id: int | None = None) -> dict:
     breaks = sorted({(sum(1 for q in periods if q.day_of_week == p.day_of_week and q.order < p.order
                           and q.id in numbers), p.label) for p in periods if p.id not in numbers})
     return {"sections": set(label.values()), "lessons": lessons, "plan": plan, "blocks": sorted(blocks),
+            "subjects": set(subs.values()),
             "week": (sorted(per_day.items()), breaks), "teachers": set(names.values()),
             "class_teachers": {label[i]: names.get(c.class_teacher_id) for i, c in cgs.items() if c.class_teacher_id}}
 
@@ -236,6 +237,10 @@ def compare(want: dict, got: dict) -> tuple[dict, list[str]]:
     if want["teachers"] ^ got["teachers"]:
         notes.append(f"teachers missing {sorted(want['teachers'] - got['teachers'])[:8]}, "
                      f"extra {sorted(got['teachers'] - want['teachers'])[:8]}")
+    extra = got["subjects"] - want["subjects"]
+    scores["subjects"] = 100.0 if not extra else round(100.0 * len(got["subjects"] - extra) / len(got["subjects"]), 1)
+    if extra:
+        notes.append(f"subjects that weren't in the school: {sorted(extra)}")
     ct = set(want["class_teachers"].items())
     scores["class teachers"] = pct(len(ct & set(got["class_teachers"].items())), len(ct))
     return scores, notes

@@ -930,15 +930,36 @@ def _commit(db: Session, school_id: int, plan: dict, answers: dict) -> dict:
             meant[_norm(qid[5:])] = a[3:]
             short_forms.remember(db, school_id, "subject", qid[5:], a[3:], source="timetable")
 
+    # While `batch` is on, new subjects and teachers are only added, and
+    # written in one go after - each written on its own is a round trip to
+    # the database, and it carries every plan line waiting with it.
+    batch = {"on": False}
+
     def subject(name: str) -> Subject:
         name = meant.get(_norm(name), name)
         if _norm(name) not in subjects:
             sub = Subject(school_id=school_id, name=name.strip()[:100])
             db.add(sub)
-            db.flush()
+            if not batch["on"]:
+                db.flush()
             subjects[_norm(name)] = sub
             created["subjects"].append(sub.name)
         return subjects[_norm(name)]
+
+    # Every plan line of the school's sections, looked up here rather than
+    # asked of the database once a line: on a hosted database each question
+    # is a round trip, and a big school's import asks hundreds.
+    req_index: dict[tuple[int, int], SubjectRequirement] = {
+        (r.class_group_id, r.subject_id): r for r in db.query(SubjectRequirement).join(
+            ClassGroup, ClassGroup.id == SubjectRequirement.class_group_id).filter(ClassGroup.school_id == school_id)}
+
+    def drop_req(group_id: int, subject_id: int) -> None:
+        r = req_index.pop((group_id, subject_id), None)
+        if r is not None:
+            if r in db.new:
+                db.expunge(r)
+            else:
+                db.delete(r)
 
     skipped_teachers = {_norm(str(x)) for x in plan.get("skip_teachers") or [] if str(x).strip()}
     existing_teachers = set(teachers)
@@ -965,7 +986,8 @@ def _commit(db: Session, school_id: int, plan: dict, answers: dict) -> dict:
                 return None
             t = Teacher(school_id=school_id, name=name.strip()[:100], qualified_subject_ids=[], qualified_grades=[])
             db.add(t)
-            db.flush()
+            if not batch["on"]:
+                db.flush()
             teachers[_norm(name)] = t
             created["teachers"].append(t.name)
         if confirmed:
@@ -996,6 +1018,46 @@ def _commit(db: Session, school_id: int, plan: dict, answers: dict) -> dict:
     def who_for(name: str, code: str, label: str) -> str:
         m = split_names.get(name)
         return (m.get(f"{_concept(code)}|{label}") or name) if m else name
+    # Every subject and teacher the plan names, made first and written in
+    # one go (see `batch`).
+    batch["on"] = True
+    part0 = plan.get("timetable") or {}
+    for person in plan.get("staff") or []:
+        teacher(str(person.get("name") or "").strip())
+    for table in plan.get("tables", []):
+        if table.get("class_teacher"):
+            teacher(table["class_teacher"])
+        for it in table.get("items", []):
+            subs0 = [str(x) for x in it.get("subjects", []) if str(x).strip()]
+            if len(subs0) == 1:
+                subject(subs0[0])
+            for p0 in it.get("teachers", []):
+                teacher(who_for(p0, it.get("raw") or "", table.get("label") or ""))
+    # Only what the answers will use: blocks kept as blocks (and not an
+    # "ELECTIVES" left for later), last year's lessons only if kept.
+    as_blocks0 = bool(part0.get("blocks")) and answers.get("blocks:all") == "yes"
+    for b0 in (part0.get("blocks") or []) if as_blocks0 else []:
+        if b0.get("generic") and answers.get(f"what:{b0.get('id')}") != "one":
+            continue
+        for o0 in b0.get("options") or []:
+            subject(o0["subject"])
+            for t0 in [o0.get("teacher")] + list(o0.get("teachers") or []):
+                if t0:
+                    teacher(t0)
+    for lab0, ls0 in (part0.get("lessons") or {}).items() if answers.get("asis") == "yes" else []:
+        for l0 in ls0:
+            if as_blocks0 and l0.get("each"):
+                continue   # a block's lesson: its groups' subjects, made with the block
+            nm0 = l0.get("subjects") or []
+            if nm0:
+                subject(nm0[0] if len(nm0) == 1 else _one_name(nm0))
+            for x0 in l0.get("each") or []:
+                subject(x0)
+            for t0 in l0.get("teachers") or []:
+                teacher(who_for(t0, l0.get("code") or "", lab0))
+    db.flush()
+    batch["on"] = False
+
     # Everyone on the staff list, with what their department teaches - also
     # those last year's timetable doesn't name.
     for person in plan.get("staff") or []:
@@ -1031,24 +1093,39 @@ def _commit(db: Session, school_id: int, plan: dict, answers: dict) -> dict:
     groups_by_key = {(_norm(g.grade or ""), _norm(g.name)): g for g in s["groups"]}
     group_of_label: dict[str, ClassGroup] = {}
 
-    for table in plan.get("tables", []):
-        grade = table.get("grade")
-        names = list(table.get("sections") or [])
+    def section_names(table) -> list[str]:
         if table.get("sections_q"):
             a = _answer(answers, table["sections_q"], ("n:",))
-            names = [chr(ord("A") + i) for i in range(max(1, min(int(a[2:]), 26)))]
+            return [chr(ord("A") + i) for i in range(max(1, min(int(a[2:]), 26)))]
+        return list(table.get("sections") or [])
+
+    # The new sections first, all written at once.
+    fresh: set[tuple] = set()
+    for table in plan.get("tables", []):
+        grade = table.get("grade")
+        for nm in section_names(table):
+            key = (_norm(grade or ""), _norm(nm))
+            if key not in groups_by_key:
+                g = ClassGroup(school_id=school_id, grade=grade, name=nm[:40])
+                db.add(g)
+                groups_by_key[key] = g
+                fresh.add(key)
+                created["sections"].append(f"{grade} {nm}".strip())
+    db.flush()
+
+    for table in plan.get("tables", []):
+        grade = table.get("grade")
+        names = section_names(table)
         sections: list[ClassGroup] = []
         for nm in names:
             key = (_norm(grade or ""), _norm(nm))
-            g = groups_by_key.get(key)
-            if g is None:
-                g = ClassGroup(school_id=school_id, grade=grade, name=nm[:40])
-                db.add(g)
-                db.flush()
-                groups_by_key[key] = g
-                created["sections"].append(f"{grade} {nm}".strip())
+            g = groups_by_key[key]
+            if key in fresh:
+                pass
             elif replace:
                 db.query(SubjectRequirement).filter(SubjectRequirement.class_group_id == g.id).delete()
+                for k in [k for k in req_index if k[0] == g.id]:
+                    req_index.pop(k)
                 for b in db.query(ElectiveBlock).filter(ElectiveBlock.class_group_id == g.id).all():
                     db.delete(b)
                 db.flush()
@@ -1071,11 +1148,11 @@ def _commit(db: Session, school_id: int, plan: dict, answers: dict) -> dict:
                     ts.append(ct)
             for t in ts:
                 qualify(t, sub, grade)
-            req = (db.query(SubjectRequirement)
-                   .filter(SubjectRequirement.class_group_id == g.id, SubjectRequirement.subject_id == sub.id).first())
+            req = req_index.get((g.id, sub.id))
             if req is None:
                 req = SubjectRequirement(class_group_id=g.id, subject_id=sub.id, periods_per_week=periods)
                 db.add(req)
+                req_index[(g.id, sub.id)] = req
             else:
                 req.periods_per_week = periods
             req.preferred_teacher_id = ts[0].id if len(ts) == 1 else None
@@ -1129,13 +1206,12 @@ def _commit(db: Session, school_id: int, plan: dict, answers: dict) -> dict:
                             qualify(t, sub, grade)
                         # A subject that is also a common subject of the
                         # section would be taught twice: the choice wins.
-                        db.query(SubjectRequirement).filter(
-                            SubjectRequirement.class_group_id == g.id, SubjectRequirement.subject_id == sub.id).delete()
+                        drop_req(g.id, sub.id)
                         options.append(ElectiveOption(subject_id=sub.id, preferred_teacher_id=t.id if t else None))
                     db.add(ElectiveBlock(school_id=school_id, class_group_id=g.id,
                                          name=" / ".join(subs)[:60], periods_per_week=periods, options=options))
                     created["blocks"] += 1
-            db.flush()
+    db.flush()
     if plan.get("splits"):
         how = _answer(answers, "splits:all", ("keep", "counts", "share"))
         if how in ("keep", "counts"):
@@ -1143,7 +1219,7 @@ def _commit(db: Session, school_id: int, plan: dict, answers: dict) -> dict:
     part = plan.get("timetable") or {}
     if part:
         _commit_timetable_part(db, school_id, plan, part, answers, created, subject, teacher, qualify,
-                               group_of_label, who_for)
+                               group_of_label, who_for, req_index)
     return created
 
 
@@ -1209,7 +1285,7 @@ def _split_rules(db, school_id, splits, how, created, subject, teacher, group_of
 
 
 def _commit_timetable_part(db, school_id, plan, part, answers, created, subject, teacher, qualify,
-                           group_of_label, who_for=lambda n, c, lab: n) -> None:
+                           group_of_label, who_for=lambda n, c, lab: n, req_index=None) -> None:
     """Blocks, fixed periods and the timetable as it was, as answered."""
     from app.models.school import School, Timetable, TimetableEntry
     from app.services.timetable_structure import lesson_numbers
@@ -1246,13 +1322,16 @@ def _commit_timetable_part(db, school_id, plan, part, answers, created, subject,
                 ts = [w for w in who if isinstance(w, Teacher)]
                 for t in ts:
                     qualify(t, sub, g.grade)
-                req = (db.query(SubjectRequirement)
-                       .filter(SubjectRequirement.class_group_id == g.id, SubjectRequirement.subject_id == sub.id)
-                       .first())
+                req = req_index.get((g.id, sub.id)) if req_index is not None else (
+                    db.query(SubjectRequirement)
+                    .filter(SubjectRequirement.class_group_id == g.id, SubjectRequirement.subject_id == sub.id).first())
                 if req is None:
-                    db.add(SubjectRequirement(class_group_id=g.id, subject_id=sub.id, periods_per_week=periods,
-                                              preferred_teacher_id=ts[0].id if len(ts) == 1 else None,
-                                              allowed_teacher_ids=[t.id for t in ts] if len(ts) > 1 else None))
+                    req = SubjectRequirement(class_group_id=g.id, subject_id=sub.id, periods_per_week=periods,
+                                             preferred_teacher_id=ts[0].id if len(ts) == 1 else None,
+                                             allowed_teacher_ids=[t.id for t in ts] if len(ts) > 1 else None)
+                    db.add(req)
+                    if req_index is not None:
+                        req_index[(g.id, sub.id)] = req
                     created["requirements"] += 1
             continue
         options = []
@@ -1346,6 +1425,7 @@ def _commit_timetable_part(db, school_id, plan, part, answers, created, subject,
         db.add(tt)
         db.flush()
         placed = missed = 0
+        entry_rows: list[dict] = []
         for lab, lessons in part["lessons"].items():
             g = group_of_label.get(lab)
             if g is None:
@@ -1370,13 +1450,13 @@ def _commit_timetable_part(db, school_id, plan, part, answers, created, subject,
                         mine = [x for x in took.get(opt.subject_id, [])
                                 if x == opt.preferred_teacher_id or x in (opt.allowed_teacher_ids or [])]
                         if mine:
-                            db.add(TimetableEntry(timetable_id=tt.id, class_group_id=g.id, subject_id=opt.subject_id,
-                                                  teacher_id=mine[0], period_id=pid, elective_block_id=block.id,
-                                                  elective_option_id=opt.id))
+                            entry_rows.append(dict(timetable_id=tt.id, class_group_id=g.id, subject_id=opt.subject_id,
+                                                   teacher_id=mine[0], period_id=pid, elective_block_id=block.id,
+                                                   elective_option_id=opt.id))
                             continue
-                        db.add(TimetableEntry(timetable_id=tt.id, class_group_id=g.id, subject_id=opt.subject_id,
-                                              teacher_id=opt.preferred_teacher_id, period_id=pid,
-                                              elective_block_id=block.id, elective_option_id=opt.id))
+                        entry_rows.append(dict(timetable_id=tt.id, class_group_id=g.id, subject_id=opt.subject_id,
+                                               teacher_id=opt.preferred_teacher_id, period_id=pid,
+                                               elective_block_id=block.id, elective_option_id=opt.id))
                     placed += 1
                     continue
                 names = l.get("subjects") or []
@@ -1387,8 +1467,12 @@ def _commit_timetable_part(db, school_id, plan, part, answers, created, subject,
                 if "class_teacher" in who and g.class_teacher_id:
                     who = [db.get(Teacher, g.class_teacher_id)]
                 t = next((w for w in who if isinstance(w, Teacher)), None)
-                db.add(TimetableEntry(timetable_id=tt.id, class_group_id=g.id, subject_id=sub.id,
-                                      teacher_id=t.id if t else None, period_id=pid))
+                entry_rows.append(dict(timetable_id=tt.id, class_group_id=g.id, subject_id=sub.id,
+                                       teacher_id=t.id if t else None, period_id=pid))
                 placed += 1
         db.flush()
+        if entry_rows:
+            # Every lesson in one statement, not a round trip each.
+            from sqlalchemy import insert as _insert
+            db.execute(_insert(TimetableEntry), entry_rows)
         created["kept_as_version"] = {"version": tt.version_number, "lessons": placed, "not_placed": missed}
