@@ -1930,9 +1930,26 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
             k = nk
         return k
 
+    def in_code_order(s: str, code: str, ws: list) -> list:
+        """A block's groups written in another order ("Hindi/Tamil" with
+        Sabina, Abirami) under the commonest spelling ("Tamil/Hindi"): the
+        teachers put in that order too (Abirami, Sabina), each with their own
+        subject."""
+        mine = [_concept(x) for x in re.split(r"\s*/\s*", s) if x.strip()]
+        want = [_concept(x) for x in re.split(r"\s*/\s*", spelt.get(code, code)) if x.strip()]
+        if len(mine) < 2 or len(ws) != len(mine) or mine == want or sorted(mine) != sorted(want):
+            return ws
+        used, order = set(), []
+        for c in want:
+            i = next(i for i, m in enumerate(mine) if m == c and i not in used)
+            used.add(i)
+            order.append(ws[i])
+        return order
+
     resolved = []
     for b, s, ws in raw:
         code = code_of[_ck(s)]
+        ws = in_code_order(s, code, ws)
         pairs = [(w, resolve(w, b["section"], code)) for w in ws]
         pairs = [(w, x) for w, x in pairs if x and x not in subject_codes]
         resolved.append((b, code, [x for _, x in pairs], [w for w, _ in pairs]))

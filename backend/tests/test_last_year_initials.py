@@ -65,3 +65,15 @@ def test_a_title_at_the_foot_of_a_page_starts_a_new_class():
     assert sheets[1][1][0] == ["Time Table - 7-A"]
     assert any("SCI" in c for r in sheets[1][1] for c in r)
     assert not any("SCI" in c for r in sheets[0][1] for c in r)
+
+
+def test_block_groups_in_another_order_keep_their_teachers():
+    # 7 B writes Hindi first; the commonest spelling is Tamil/Hindi.
+    a = _block(("7", "A"), {(0, 1): ("Tamil/Hindi", ["Beaula", "Sabina"]), (1, 1): ("Tamil/Hindi", ["Beaula", "Sabina"]),
+                            (0, 2): "ENG (Vidya)"})
+    b = _block(("7", "B"), {(0, 1): ("Hindi/Tamil", ["Sabina", "Abirami"]), (0, 2): "ENG (Vidya)"})
+    tables = _timetables_from([a, b])
+    seven_b = next(t for t in tables if t["label"].endswith("B"))
+    lesson = next(l for l in seven_b["lessons"] if l["period"] == 1)
+    assert lesson["subject"] == "Tamil/Hindi"
+    assert lesson["teachers"] == ["Abirami", "Sabina"]
