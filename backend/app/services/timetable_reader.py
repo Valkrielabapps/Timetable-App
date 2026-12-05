@@ -1105,9 +1105,14 @@ def clashes(sections: list[dict], blocks: list[dict], skip=()) -> list[str]:
     `skip`: names asked about already (one name, maybe two people)."""
     from app.services.smart_import import _ck
 
+    # A block's period: one teacher with several sections' students is the
+    # block working as it should (Beaula's Tamil group, 7 A and 7 C).
+    in_block = {(lab, d, p) for b in blocks for lab in b["sections"] for d, p in b["slots"]}
     where: dict[tuple, list] = defaultdict(list)
     for s in sections:
         for l in s["lessons"]:
+            if (s["label"], l["day"], l["period"]) in in_block:
+                continue
             for t in l.get("teachers") or []:
                 where[(t, l["day"], l["period"])].append((s["label"], _ck(l["subject"])))
     per: dict[str, list] = defaultdict(list)
