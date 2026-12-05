@@ -291,6 +291,10 @@ def pdf_tables(content: bytes) -> list[tuple[str, list[list[str]]]] | None:
         return None
     sheets: list[tuple[str, list[list[str]]]] = []
     any_text = False
+    # Lines left at the foot of the last page, below its last table: a
+    # title whose table starts on the next page ("Time Table - 8-A" at the
+    # bottom, its grid over the page).
+    pending: list[list[str]] = []
     try:
         with pdfplumber.open(io.BytesIO(content)) as pdf:
             for n, page in enumerate(pdf.pages[:200], start=1):
@@ -306,6 +310,9 @@ def pdf_tables(content: bytes) -> list[tuple[str, list[list[str]]]] | None:
                         above = page.within_bbox((0, top, page.width, y0)).extract_text() or ""
                     rows = [[(c or "").strip() for c in r] for r in t.extract()]
                     lines = [[ln.strip()] for ln in above.splitlines() if ln.strip()]
+                    if top == 0 and not lines and pending:
+                        lines = pending
+                    pending = []
                     # A table carried over from the last page: no title above
                     # it, the same columns - the rest of that table.
                     if (sheets and not lines and top == 0 and rows
@@ -314,6 +321,11 @@ def pdf_tables(content: bytes) -> list[tuple[str, list[list[str]]]] | None:
                     elif any(any(c for c in r) for r in rows):
                         sheets.append((f"page {n}", lines + rows))
                     top = y1
+                if found and page.height > top + 1:
+                    below = page.within_bbox((0, top, page.width, page.height)).extract_text() or ""
+                    # Only a short title, not a page footer ("Page 1 of 3").
+                    pending = [[ln.strip()] for ln in below.splitlines()
+                               if ln.strip() and not re.fullmatch(r"(?i)(page\s*)?\d+(\s*(of|/)\s*\d+)?", ln.strip())][:3]
                 if not found and text.strip():
                     # No ruled table: the text a line a row, columns at wide gaps.
                     rows = [re.split(r"\s{2,}", ln.strip()) for ln in (page.extract_text(layout=True) or text).splitlines()
@@ -1924,15 +1936,7 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
         pairs = [(w, resolve(w, b["section"], code)) for w in ws]
         pairs = [(w, x) for w, x in pairs if x and x not in subject_codes]
         resolved.append((b, code, [x for _, x in pairs], [w for w, _ in pairs]))
-    # Spelling slips between whole names: "ISSAC" and "ISAAC", "SWATHI" and "SWATHY".
     tally = Counter(x for _, _, ws, _ in resolved for x in ws)
-    same = {}
-    for a in tally:
-        for c in tally:
-            if a != c and _close(a, c) and (c in full or tally[c] > tally[a] or (tally[c] == tally[a] and c > a)) \
-                    and a not in full:
-                same[a] = c
-                break
     # One readable spelling for each person: the class teacher's own, else the longest seen.
     shown: dict[str, str] = {}
     for _, _, ws in raw:
@@ -1940,6 +1944,65 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
             k = _lk(w)
             if k and (k not in shown or len(w) > len(shown[k])):
                 shown[k] = w
+    # A name and an initial ("F. Joseph", "Joseph F.", "Farzana J"): the
+    # word, the letter, and whether the letter is written with a full stop.
+    forms: dict[str, tuple] = {}
+    for k in tally:
+        if k in full:
+            continue
+        w = shown.get(k, k)
+        toks = re.findall(r"[a-z]+", w.lower())
+        longs, letters1 = [t for t in toks if len(t) > 1], [t for t in toks if len(t) == 1]
+        if len(longs) == 1 and len(letters1) == 1:
+            forms[k] = (longs[0], letters1[0], bool(re.search(r"(?<![A-Za-z])[A-Za-z]\.", w)))
+    # Spelling slips between whole names: "ISSAC" and "ISAAC", "SWATHI" and "SWATHY".
+    # Two names with an initial are never a slip of each other: "Joseph F"
+    # and "Joseph K" are two people (matched by their letters below).
+    same = {}
+    for a in tally:
+        for c in tally:
+            if a != c and not (a in forms and c in forms) and _close(a, c) \
+                    and (c in full or tally[c] > tally[a] or (tally[c] == tally[a] and c > a)) and a not in full:
+                same[a] = c
+                break
+    # One person written with an initial three ways: "F. Joseph" and "Joseph F."
+    # (the same name and letter, either order), and "Farzana J" (her first
+    # name, and the J of Joseph, against the F of Farzana) - joined when
+    # nobody else fits those letters.
+    by_form: dict[tuple, list] = {}
+    for k, (word, letter, _) in forms.items():
+        by_form.setdefault((word, letter), []).append(k)
+    partner = {f: [g for g in by_form if g != f and g[0].startswith(f[1]) and f[0].startswith(g[1])]
+               for f in by_form}
+    done = set()
+    for f in by_form:
+        if f in done:
+            continue
+        group = [f]
+        if len(partner[f]) == 1 and partner[partner[f][0]] == [f] and partner[f][0] not in done:
+            group.append(partner[f][0])
+        done.update(group)
+        keys = [k for g in group for k in by_form[g]]
+        if len(keys) < 2:
+            continue
+        main = max(keys, key=lambda k: (tally[k], k))
+        for k in keys:
+            if k != main:
+                same[k] = main
+        if len(group) == 2:
+            # The whole name: the word written beside a dotted initial
+            # ("F. Joseph", "Joseph F.") is the surname, the word beside a
+            # bare one ("Farzana J") the first name.
+            dotted = [g for g in group if any(forms[k][2] for k in by_form[g])]
+            bare = [g for g in group if any(not forms[k][2] for k in by_form[g])]
+            if len(dotted) == 1 and len(bare) >= 1 and [g for g in bare if g != dotted[0]]:
+                first = next(g for g in bare if g != dotted[0])
+                shown[main] = f"{first[0].title()} {dotted[0][0].title()}"
+    for k in list(same):
+        seen_k = {k}
+        while same[k] in same and same[k] not in seen_k:
+            seen_k.add(same[k])
+            same[k] = same[same[k]]
     shown.update(full)
 
     def display(k: str) -> str:

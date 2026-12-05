@@ -1,0 +1,67 @@
+"""Last year's timetable: teachers written with an initial several ways, and a
+class title left at the foot of a PDF page with its grid on the next."""
+import io
+
+from app.services.smart_import import _timetables_from, pdf_tables
+
+
+def _block(sec, cells):
+    return {"section": sec, "class_teacher": "", "cells": cells, "days": {d for d, _ in cells},
+            "bells": {}, "breaks": [], "sure": True}
+
+
+def _teachers(tables):
+    return {t for tb in tables for l in tb["lessons"] for t in l["teachers"]}
+
+
+def test_one_person_three_ways_and_two_people_one_letter_apart():
+    a = _block(("6", "A"), {
+        (0, 1): "SST (F. Joseph)", (0, 2): "SST (Joseph F.)", (0, 3): "SST (Farzana J)",
+        (0, 4): "ENG (Joseph K)", (0, 5): "ENG (J. Krishnan)", (0, 6): "ENG (Krishnan J.)",
+    })
+    b = _block(("7", "A"), {
+        (0, 1): "ENG (Joseph K)", (0, 2): "SST (Joseph F.)", (0, 3): "ENG (J. Krishnan)",
+        (0, 4): "SST (F. Joseph)", (0, 5): "MAT (Abirami)", (0, 6): "MAT (Abirami)",
+    })
+    names = _teachers(_timetables_from([a, b]))
+    # "Joseph F." is never taken for "Joseph K": they're two people.
+    assert names == {"Farzana Joseph", "Joseph Krishnan", "Abirami"}
+
+
+def test_letters_that_fit_two_people_are_left_apart():
+    # "Mary N" could be Mary Natarajan or Mary Nair: two dotted forms fit.
+    a = _block(("6", "A"), {(0, 1): "LIB (Mary N)", (0, 2): "LIB (M. Natarajan)", (0, 3): "ART (M. Nair)"})
+    b = _block(("7", "A"), {(0, 1): "LIB (Mary N)", (0, 2): "ART (Nair M.)", (0, 3): "LIB (Natarajan M.)"})
+    names = _teachers(_timetables_from([a, b]))
+    # Each surname's two spellings are still one person; Mary N is asked about, not guessed.
+    assert "Mary N" in names
+    assert len(names) == 3
+
+
+def _pdf_title_at_foot():
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.lib.styles import getSampleStyleSheet
+
+    style = getSampleStyleSheet()["Normal"]
+    days = ["Period", "Monday", "Tuesday"]
+
+    def grid(sub):
+        t = Table([days] + [[str(p), f"{sub} (Abirami)", f"ENG (Vidya)"] for p in range(1, 9)])
+        t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, "black")]))
+        return t
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4))
+    story = [Paragraph("Time Table - 6-A", style), grid("MAT"), Spacer(1, 250),
+             Paragraph("Time Table - 7-A", style), PageBreak(), grid("SCI")]
+    doc.build(story)
+    return buf.getvalue()
+
+
+def test_a_title_at_the_foot_of_a_page_starts_a_new_class():
+    sheets = pdf_tables(_pdf_title_at_foot())
+    assert len(sheets) == 2
+    assert sheets[1][1][0] == ["Time Table - 7-A"]
+    assert any("SCI" in c for r in sheets[1][1] for c in r)
+    assert not any("SCI" in c for r in sheets[0][1] for c in r)
