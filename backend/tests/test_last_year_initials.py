@@ -77,3 +77,11 @@ def test_block_groups_in_another_order_keep_their_teachers():
     lesson = next(l for l in seven_b["lessons"] if l["period"] == 1)
     assert lesson["subject"] == "Tamil/Hindi"
     assert lesson["teachers"] == ["Abirami", "Sabina"]
+
+
+def test_no_class_in_rivelles_own_export_is_not_a_subject():
+    a = _block(("7", "A"), {(0, 1): "ENG (Vidya)", (0, 2): "MAT (Abirami)", (0, 3): "ENG (Vidya)"})
+    b = _block(("UKG", "A"), {(0, 1): "EVS (Rose)", (0, 2): "No class", (0, 3): "No class"})
+    tables = _timetables_from([a, b])
+    ukg = next(t for t in tables if "UKG" in t["label"])
+    assert [l["subject"] for l in ukg["lessons"]] == ["EVS"]

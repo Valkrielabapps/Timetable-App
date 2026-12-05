@@ -1816,6 +1816,8 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
         last = {}
         for (day, n), text in sorted(b["cells"].items()):
             subj, who = parts(text)
+            if isinstance(text, str) and re.fullmatch(r"(?i)\s*no\s+class(es)?\s*", text):
+                continue   # the class has gone home (Rivelle's own export of a shorter day)
             if subj == "?":
                 # Two lessons run together ("MAT-LEKAREAD-JENITA"): said, not guessed.
                 unread.setdefault(id(b), []).append({"day": day, "period": n,
