@@ -58,6 +58,9 @@ def test_reading_a_cell():
     assert _split_cell("ENG-2-SOFIA") == ("ENG 2", ["SOFIA"])
     assert _split_cell("BHAGYA") == ("", ["BHAGYA"])
     assert _split_cell("MAT-LEKAREAD-JENITA")[0] == "?"
+    # A short code with the teacher in brackets.
+    assert _split_cell("M (MEENA)") == ("M", ["MEENA"]) and _split_cell("SC (ARUN)") == ("SC", ["ARUN"])
+    assert _split_cell("Hindi (3rd language)")[0] != "Hindi"  # not a person in the brackets
 
 
 def test_every_section_its_periods_teachers_and_class_teacher():

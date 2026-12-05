@@ -1715,6 +1715,11 @@ def _read_cell(text: str) -> tuple[str, list[str]]:
     if m and _subjectish(m.group(1)) and not _subjectish(m.group(2)) and not any(
             w in _OWN_PERIOD or w in ("theory", "i", "ii", "iii") for w in re.split(r"[^a-z]+", m.group(2).lower()) if w):
         return m.group(1).strip(" ."), _people(m.group(2))
+    # "M (MEENA)", "SC (ARUN)": a short code that isn't a subject's name,
+    # and a person in the brackets.
+    if m and re.fullmatch(r"[A-Za-z][A-Za-z.&]{0,4}", m.group(1).strip()) and _name_like(m.group(2)) \
+            and not _subjectish(m.group(2)):
+        return m.group(1).strip(" ."), _people(m.group(2))
     if "/" in t and not re.search(r"[-–]", t):
         parts = [x.strip() for x in t.split("/") if x.strip()]
         if len(parts) == 2 and _subjectish(parts[0]) and not _subjectish(parts[1]) \
