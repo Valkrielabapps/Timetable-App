@@ -4,6 +4,10 @@ section either way round, every section on one sheet, a grid per teacher, a
 PDF or a photo - read into each section's plan, every lesson where it was,
 the week's bell times and breaks, the blocks and the fixed periods.
 """
+import io
+
+import openpyxl
+
 from app.core.database import SessionLocal
 from app.models.school import ElectiveBlock, Period, School, Teacher, Timetable, TimetableEntry
 from app.services import smart_import
@@ -101,6 +105,36 @@ def test_a_grid_per_teacher_is_turned_into_each_sections_week():
     assert by["Class VI B"]["ENGLISH"] == ("5", "Tgt: English 1")
 
 
+def test_a_staff_timetable_a_teacher_a_row_is_turned_into_each_sections_week():
+    """Every teacher on one sheet, a row each (Shriyansh Gyanpeeth): name and
+    subject first, the day merged over its periods (I, II, III), the class in
+    each cell, a lab merged over two periods."""
+    head1, head2 = ["S.No", "Teacher", "Subject"], ["", "", ""]
+    for d in DAYS:
+        head1 += [d, "", ""]
+        head2 += ["I", "II", "III"]
+    rows = [["STAFF TIME TABLE  |  SESSION 2026-27"], head1, head2,
+            ["1", "Mr. Ramesh Deshpande", "Computer Science"] + ["XI-A (Lab)", "", "XII-A"] * 5,
+            ["2", "Mr. Ramesh Pandey", "Mathematics"] + ["XII-A", "", "XI-A"] * 5,
+            ["3", "Mrs. Deepa Malhotra", "Computer"] + ["", "VI-A", "VI-B"] * 5,
+            ["4", "Mr. Imran Singh", "Activity"] + [""] * 15,
+            ["5", "Mrs. Lata Tiwari", "Science"] + ["VI-B", "", "VI-A"] * 5]
+    wb = openpyxl.load_workbook(io.BytesIO(xlsx(("Staff TT", rows))))
+    for c in ("D", "G", "J", "M", "P"):
+        wb["Staff TT"].merge_cells(f"{c}4:{chr(ord(c) + 1)}4")
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = read_timetable(read_sheets("s.xlsx", buf.getvalue(), "timetable"))
+    assert r["view"] == "teacher"
+    by = {t["label"]: {s: (n, w.strip()) for s, n, w in t["items"]} for t in r["tables"]}
+    # The lab is two periods, and the teacher's own subject, not "Lab".
+    assert by["Class XI A"]["Computer Science"] == ("10", "Ramesh Deshpande")
+    assert by["Class XI A"]["Mathematics"] == ("5", "Ramesh Pandey")
+    # Two people with names alike stay two; Computer Science stays its own subject.
+    assert by["Class XII A"] == {"Computer Science": ("5", "Ramesh Deshpande"), "Mathematics": ("5", "Ramesh Pandey")}
+    assert by["Class VI A"] == {"Computer": ("5", "Deepa Malhotra"), "Science": ("5", "Lata Tiwari")}
+
+
 def test_one_name_for_two_teachers_is_found_and_asked_about():
     rows = grid("VI A", [["ENG-PRIYA", "MAT-RAVI", "SCI-ANU", "SST-JOHN", "ART-RAVI"]] * 5, breaks="") \
         + grid("VII A", [["MUS-LATA", "MAT-RAVI", "ENG-PRIYA", "SCI-ANU", "SST-JOHN"]] * 5, breaks="")
@@ -148,6 +182,32 @@ def test_starting_from_it_keeps_blocks_fixed_periods_breaks_and_the_timetable_it
         assert tt.solver_status == "manual" and tt.name == "Last year's, as it was"
         entries = db.query(TimetableEntry).filter_by(timetable_id=tt.id).all()
         assert sum(1 for e in entries if e.elective_block_id) == 2 * 5 * 2  # two options, two sections, five days
+    finally:
+        db.close()
+
+
+def test_a_real_staff_timetable_is_read_and_saved_exactly(client):
+    """Shriyansh Gyanpeeth's staff timetable (71 teachers a row each, labs
+    merged over two periods, a five-period Saturday): every section and
+    every lesson, kept as it was."""
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "school-imports" / "real" / "other-school" / \
+        "03_Shriyansh_Gyanpeeth_staff_timetable.xlsx"
+    if not path.exists():
+        pytest.skip("real school files are kept out of git (school-imports/real/)")
+    sid, h = _school(client)
+    p = _preview(client, sid, h, path.name, path.read_bytes())
+    answers = {q["id"]: q["suggested"] for q in p["questions"]}
+    r = client.post("/api/class-plan/commit", json={"school_id": sid, "plan": p["plan"], "answers": answers}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["kept_as_version"]["lessons"] == 1710
+    db = SessionLocal()
+    try:
+        names = {t.name for t in db.query(Teacher).filter_by(school_id=sid)}
+        assert {"Ramesh Deshpande", "Ramesh Pandey"} <= names
+        sat = db.query(Period).filter_by(school_id=sid, day_of_week=5, kind="lesson").count()
+        assert sat == 5
     finally:
         db.close()
 

@@ -47,6 +47,7 @@ _LEGEND = re.compile(rf"\(?\s*((?:{_GRADE}\s*)?[A-Z]{{1,3}}\s*\d{{1,2}})\s*[-–
                      r"([A-Za-z][A-Za-z .&]*(?:\s*/\s*[A-Za-z][A-Za-z .&]*)+)\s*\)?")
 _POST = re.compile(r"\b(?:PRT|TGT|PGT|PET|PTI|LIB(?:RARIAN)?|HM|VP)\b\s*[:(\-]?\s*([A-Za-z][A-Za-z .&]*?)\s*\d*\s*\)?\s*$",
                    re.I)
+_LAB_NOTE = re.compile(r"(?:lab|labs|practical|prac|pract|theory|th|pr)\.?", re.I)
 _SCHEDULE = re.compile(r"\bteaching\s+schedule\b", re.I)
 _CLASS_TEACHER = re.compile(r"(?:class\s*teacher|teacher'?s?\s*name|tr'?s\s*name|c\.?\s*t\.?)\s*[-–:]*\s*(.+)$", re.I)
 
@@ -394,6 +395,19 @@ def _master(rows, h, days_at) -> list[dict] | None:
         sec = _cell(row, label)
         cells = {col_at[c]: (_cell(row, c) or _merged(rows, j, c, {j}, col_at)) for c in col_at}
         cells = {k: v for k, v in cells.items() if v}
+        # A teacher a row (a staff timetable): the name and subject left of
+        # the periods, the class in each cell ("VII-B", "XI-B (Lab)"). Read
+        # as that teacher's grid; one with no periods this year is passed.
+        who = _row_teacher(row, min(col_at))
+        if who and (cells or any(g.get("staff_row") for g in out)):
+            hits = sum(1 for v in cells.values() if _TG_CELL.match(v))
+            if hits >= 0.6 * len(cells):
+                if cells:
+                    out.append({"cells": cells, "days": {d for d, _ in cells}, "bells": {}, "breaks": [],
+                                "end": j + 1, "corner": "", "title": [who[0]], "subject": who[1],
+                                "staff_row": True})
+                j += 1
+                continue
         if not section_of(sec) or len(cells) < 4:
             if out:
                 break
@@ -403,6 +417,16 @@ def _master(rows, h, days_at) -> list[dict] | None:
                     "corner": "", "title": [sec]})
         j += 1
     return out or None
+
+
+def _row_teacher(row: list[str], first: int) -> tuple[str, str] | None:
+    """(name, subject) from the cells left of a staff timetable's periods:
+    "1 | Mrs. Pooja Fernandes | Accountancy". None if no name is there."""
+    left = [_cell(row, c) for c in range(first)]
+    left = [v for v in left if v and re.search(r"[A-Za-z]{2}", v) and not re.fullmatch(r"[\d.\s]+", v)]
+    if not left or section_of(left[0]) or day_of(left[0]) is not None:
+        return None
+    return left[0], (left[1] if len(left) > 1 else "")
 
 
 def find_grids(sheets: list[tuple[str, list[list[str]]]]) -> list[dict]:
@@ -527,7 +551,7 @@ def _sections_from_teacher_grids(grids: list[dict], staff: list[dict] | None) ->
     out: dict = defaultdict(lambda: defaultdict(list))
     for g in grids:
         name, title_subject = _teacher_of(g["title"], g.get("sheet") or "")
-        guess = title_subject
+        guess = g.get("subject") or title_subject
         if not guess:
             k = _lk(name)
             guess = next((s for n, s in staff_subjects.items() if n == k or (len(k) >= 4 and n.startswith(k))), "")
@@ -536,7 +560,11 @@ def _sections_from_teacher_grids(grids: list[dict], staff: list[dict] | None) ->
             if not m:
                 continue
             grade = m.group(1).upper()
-            subject = (m.group(3) or "").strip() or guess or "?"
+            subject = (m.group(3) or "").strip()
+            # "XI-B (Lab)": the teacher's own subject, in the lab.
+            if _LAB_NOTE.fullmatch(subject):
+                subject = ""
+            subject = subject or guess or "?"
             for letter in re.split(r"\s*[+,&]\s*", m.group(2).upper()):
                 out[(grade, letter)][(d, n)].append((subject, name))
     return out

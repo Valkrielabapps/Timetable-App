@@ -876,6 +876,17 @@ def _concept(name: str) -> str:
     return _SUBJECT_ALIASES.get(k, k)
 
 
+# Spelt out in full, these stay apart from the plain subject in one file:
+# "Computer" (Classes 1-8) and "Computer Science" (CBSE 083, Classes 11-12)
+# are two subjects with two teachers. A short code ("CS", "COMP") still
+# joins whichever the file spells out.
+_OWN_IN_A_FILE = {"computerscience": "computerscience", "compsci": "computerscience", "compsc": "computerscience"}
+
+
+def _file_concept(name: str) -> str:
+    return _OWN_IN_A_FILE.get(_key(name)) or _concept(name)
+
+
 def _best_spelling(spellings: list[str]) -> str:
     """"Maths" over "Math", "Art" over "ART", "Computer" over "computer"."""
     return max(spellings, key=lambda x: (not x.isupper() or len(x) <= 3, not x.islower(), len(x), x))
@@ -1868,7 +1879,7 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
     # "Biology/Maths") is one line of the plan, under its commonest spelling.
     def signature(c):
         parts = [x for x in re.split(r"\s*/\s*", spelt.get(c, c)) if x.strip()]
-        return tuple(sorted(_concept(x) for x in parts))   # counted: Tamil x3 + Hindi is not Hindi x3 + Tamil
+        return tuple(sorted(_file_concept(x) for x in parts))   # counted: Tamil x3 + Hindi is not Hindi x3 + Tamil
     by_sig: dict[tuple, list] = {}
     for c in codes:
         by_sig.setdefault(signature(code_of[c]), []).append(c)
@@ -1994,10 +2005,22 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
     # Spelling slips between whole names: "ISSAC" and "ISAAC", "SWATHI" and "SWATHY".
     # Two names with an initial are never a slip of each other: "Joseph F"
     # and "Joseph K" are two people (matched by their letters below).
+    def slip(a: str, c: str) -> bool:
+        # Two whole names are a slip only word for word: "Kavitha Rao" and
+        # "Kavita Rao" are; "Ramesh Deshpande" and "Ramesh Pandey" are two
+        # people, however alike the letters run.
+        if not _close(a, c):
+            return False
+        wa = [w for w in re.findall(r"[a-z]+", shown.get(a, a).lower()) if len(w) > 1]
+        wc = [w for w in re.findall(r"[a-z]+", shown.get(c, c).lower()) if len(w) > 1]
+        if len(wa) >= 2 and len(wc) >= 2:
+            return len(wa) == len(wc) and all(x == y or _close(x, y) for x, y in zip(wa, wc))
+        return True
+
     same = {}
     for a in tally:
         for c in tally:
-            if a != c and not (a in forms and c in forms) and _close(a, c) \
+            if a != c and not (a in forms and c in forms) and slip(a, c) \
                     and (c in full or tally[c] > tally[a] or (tally[c] == tally[a] and c > a)) and a not in full:
                 same[a] = c
                 break
