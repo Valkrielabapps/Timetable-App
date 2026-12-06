@@ -17,7 +17,8 @@ const RESOURCES = {
     label: 'Teachers',
     columns: 'name, email, max_periods_per_week, qualified_subjects, qualified_grades (empty = every grade)',
     note: 'Teachers already here keep their subjects; the file only adds to them.',
-    smart: 'Upload your staff list as Excel, CSV or a Word document, in any layout. We pick out names, subjects, classes and workload, and you check it all before anything is saved.',
+    smart: 'Upload your staff list as Excel, CSV, a Word document, a PDF or a photo, in any layout. We pick out names, subjects, classes and workload, and you check it all before anything is saved.',
+    accept: '.csv,.xlsx,.xls,.docx,.txt,.pdf,.png,.jpg,.jpeg,.webp',
   },
   'class-groups': { label: 'Class groups (sections)', columns: 'name, grade, student_count' },
 }
@@ -229,8 +230,6 @@ export default function BulkImportPanel({ schoolId, onImported, resource, onFile
   )
 }
 
-const FIRST_ROWS = 8
-
 // Where in the file the list was found: an Excel sheet by its name, a Word
 // document's table or text as the backend describes it, nothing for a CSV.
 function source(sheet) {
@@ -284,23 +283,26 @@ function ImportPreview({ preview, saving, onImport, onCancel }) {
   const remember = questions.flatMap((q) => (answers[q.id] === undefined ? [] : q.options[answers[q.id]].remember || []))
   const doubtful = new Set(preview.doubtful)
   const notes = preview.row_notes
-  // A subject list is shown whole, and each row can be renamed or left out.
-  const [names, setNames] = useState({})
+  // Every row is shown, and each can be corrected or left out: what's ticked,
+  // as corrected here, is exactly what Import saves.
+  const [fixes, setFixes] = useState({})
   const [left, setLeft] = useState(() => new Set())
   const edited = useMemo(
-    () => rows.map((r, i) => (names[i] === undefined ? r : { ...r, name: names[i] })),
-    [rows, names],
+    () => rows.map((r, i) => (fixes[i] ? { ...r, ...fixes[i] } : r)),
+    [rows, fixes],
   )
-  const keep = teachers ? rows : edited.filter((r, i) => !left.has(i) && (r.name || '').trim())
-  const shown = teachers
-    ? rows
-      .map((row, i) => ({ row, i, notes: notes[i] || [] }))
-      .filter(({ i, notes: n }) => i < FIRST_ROWS || n.length > 0)
-      .slice(0, FIRST_ROWS + 12)
-    : []
-  const hidden = teachers ? preview.total - shown.length : 0
+  const keep = edited.filter((r, i) => !left.has(i) && (r.name || '').trim())
   const what = teachers ? 'teacher' : 'subject'
-  const count = teachers ? preview.total : keep.length
+  const count = keep.length
+  const pending = new Set(questions.filter((q) => answers[q.id] === undefined)
+    .flatMap((q) => q.options.flatMap((o) => o.edits.map((e) => e.row))))
+  const fix = (i, field, value) => setFixes((m) => ({ ...m, [i]: { ...m[i], [field]: value } }))
+  const leave = (i, out) => setLeft((s) => {
+    const next = new Set(s)
+    if (out) next.add(i)
+    else next.delete(i)
+    return next
+  })
 
   return (
     <section aria-label="Check before importing" className="mt-3 rounded-md border border-slate-200 bg-white p-3 text-xs">
@@ -393,69 +395,32 @@ function ImportPreview({ preview, saving, onImport, onCancel }) {
         </div>
       )}
 
-      {!teachers && (
+      {teachers ? (
+        <TeacherRows
+          rows={edited}
+          notes={notes}
+          existing={preview.existing_teachers || {}}
+          pending={pending}
+          left={left}
+          onFix={fix}
+          onLeave={leave}
+        />
+      ) : (
         <SubjectRows
           rows={edited}
           notes={notes}
           existing={preview.existing_subjects || []}
-          pending={new Set(questions.filter((q) => answers[q.id] === undefined)
-            .flatMap((q) => q.options.flatMap((o) => o.edits.map((e) => e.row))))}
+          pending={pending}
           left={left}
-          onRename={(i, name) => setNames((m) => ({ ...m, [i]: name }))}
-          onLeave={(i, out) => setLeft((s) => {
-            const next = new Set(s)
-            if (out) next.add(i)
-            else next.delete(i)
-            return next
-          })}
+          onRename={(i, name) => fix(i, 'name', name)}
+          onLeave={leave}
         />
       )}
-
-      {teachers && <div className="mt-2 overflow-x-auto">
-        <table className="w-full text-left">
-          <thead className="text-slate-500">
-            <tr>
-              <th className="py-1 pr-3 font-medium">Name</th>
-              {teachers ? (
-                <>
-                  <th className="py-1 pr-3 font-medium">Subjects</th>
-                  <th className="py-1 pr-3 font-medium">Classes</th>
-                  <th className="py-1 font-medium">Periods a week</th>
-                </>
-              ) : (
-                <th className="py-1 font-medium">Room type</th>
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map(({ row, i, notes: n }) => (
-              <tr key={i} className={`border-t border-slate-100 align-top ${n.length ? 'bg-amber-50' : ''}`}>
-                <td className="py-1 pr-3 text-slate-800">
-                  {row.name}
-                  {n.map((note) => (
-                    <div key={note} className="text-amber-800">{note}</div>
-                  ))}
-                </td>
-                {teachers ? (
-                  <>
-                    <td className="py-1 pr-3">{(row.qualified_subjects || '').split(';').filter(Boolean).join(', ') || '\u2014'}</td>
-                    <td className="py-1 pr-3">{(row.qualified_grades || '').split(';').filter(Boolean).join(', ') || 'All'}</td>
-                    <td className="py-1">{row.max_periods_per_week || '\u2014'}</td>
-                  </>
-                ) : (
-                  <td className="py-1">{row.required_room_type || '\u2014'}</td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {hidden > 0 && <p className="mt-1 text-slate-500">and {plural(hidden, 'more row')}.</p>}
-      </div>}
 
       <div className="mt-3 flex gap-2">
         <button
           type="button"
-          onClick={() => (teachers ? onImport(rows, remember) : onImport(keep, remember, preview.total - keep.length))}
+          onClick={() => onImport(keep, remember, preview.total - keep.length)}
           disabled={saving || count === 0 || unanswered > 0}
           className="rounded-md bg-neutral-900 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-neutral-700 disabled:opacity-50"
         >
@@ -542,6 +507,104 @@ function SubjectRows({ rows, notes, existing, pending, left, onRename, onLeave }
                   <span title={STATUS[status].tip} className={`whitespace-nowrap rounded px-1.5 py-0.5 font-medium ${STATUS[status].cls}`}>
                     {STATUS[status].text}
                   </span>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+const items = (v) => (v || '').split(/[;,]/).map((x) => x.trim()).filter(Boolean)
+
+const TEACHER_STATUS = {
+  here: { text: 'Already here', cls: 'bg-slate-100 text-slate-700' },
+  new: { text: 'New', cls: 'bg-emerald-50 text-emerald-800' },
+  suggested: { text: 'Suggested', cls: 'bg-sky-100 text-sky-900' },
+  out: { text: 'Left out', cls: 'bg-slate-100 text-slate-500' },
+}
+
+/** What importing this row does to a teacher already here: it only adds. */
+function addsTo(row, was) {
+  const have = new Set(was.subjects.map(norm))
+  const subjects = items(row.qualified_subjects).filter((x) => !have.has(norm(x)))
+  const grades = was.grades.length ? items(row.qualified_grades).filter((g) => !was.grades.map(norm).includes(norm(g))) : []
+  const out = []
+  if (subjects.length) out.push(`adds ${subjects.join(', ')}`)
+  if (grades.length) out.push(`adds ${grades.join(', ')}`)
+  if (row.email && norm(row.email) !== norm(was.email || '')) out.push(`email ${row.email}`)
+  if (row.max_periods_per_week && String(row.max_periods_per_week) !== String(was.max_periods_per_week ?? '')) {
+    out.push(`at most ${row.max_periods_per_week} a week`)
+  }
+  return out.length ? out.join('; ') : 'no change'
+}
+
+/**
+ * A staff list's rows, every one: new or already here (and what the import
+ * adds for them - it never removes anything), subjects and grades that can be
+ * corrected, notes, and a tick to leave a row out. What's ticked, as
+ * corrected here, is exactly what Import saves.
+ */
+function TeacherRows({ rows, notes, existing, pending, left, onFix, onLeave }) {
+  const here = Object.fromEntries(Object.entries(existing).map(([n, v]) => [norm(n), v]))
+  const kept = rows.filter((r, i) => !left.has(i) && (r.name || '').trim())
+  const times = {}
+  for (const r of kept) times[norm(r.name)] = (times[norm(r.name)] || 0) + 1
+  const input = 'w-full rounded border border-transparent px-1 py-0.5 hover:border-slate-300 focus:border-neutral-900 focus:outline-none disabled:bg-transparent'
+  return (
+    <div className="mt-2 max-h-[28rem] overflow-auto rounded-md border border-slate-100">
+      <table className="w-full min-w-[44rem] text-left">
+        <thead className="sticky top-0 bg-white text-slate-500">
+          <tr>
+            <th className="w-8 py-1 pl-2 font-medium"><span className="sr-only">Import</span></th>
+            <th className="py-1 pr-2 font-medium">Teacher</th>
+            <th className="py-1 pr-2 font-medium">Subjects</th>
+            <th className="py-1 pr-2 font-medium">Grades</th>
+            <th className="py-1 pr-2 font-medium">Periods a week</th>
+            <th className="py-1 pr-2 font-medium">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => {
+            const out = left.has(i)
+            const name = row.name || ''
+            const was = here[norm(name)]
+            const status = out ? 'out' : pending.has(i) ? 'suggested' : was ? 'here' : 'new'
+            const twice = !out && name.trim() && times[norm(name)] > 1
+            const n = [...(notes[i] || []), ...(twice ? ['Also on another row: combined into one teacher'] : [])]
+            const field = (key, label, extra = {}) => (
+              <input
+                aria-label={`${label} of row ${i + 1}`}
+                value={(row[key] || '').split(';').join('; ')}
+                disabled={out}
+                onChange={(e) => onFix(i, key, e.target.value)}
+                className={input}
+                {...extra}
+              />
+            )
+            return (
+              <tr key={i} className={`border-t border-slate-100 align-top ${out ? 'opacity-60' : n.length ? 'bg-amber-50' : ''}`}>
+                <td className="py-1 pl-2">
+                  <input type="checkbox" aria-label={`Import ${name || `row ${i + 1}`}`} checked={!out}
+                    onChange={(e) => onLeave(i, !e.target.checked)} />
+                </td>
+                <td className="min-w-[10rem] py-1 pr-2 text-slate-800">
+                  {field('name', 'Name', { maxLength: 100 })}
+                  {row.email && <div className="px-1 text-slate-500">{row.email}</div>}
+                  {n.map((note) => <div key={note} className="px-1 text-amber-800">{note}</div>)}
+                </td>
+                <td className="min-w-[10rem] py-1 pr-2">{field('qualified_subjects', 'Subjects', { placeholder: 'None' })}</td>
+                <td className="min-w-[8rem] py-1 pr-2">
+                  {field('qualified_grades', 'Grades', { placeholder: was ? 'Unchanged' : 'Every grade' })}
+                </td>
+                <td className="py-1 pr-2">{row.max_periods_per_week || '—'}</td>
+                <td className="py-1 pr-2">
+                  <span className={`whitespace-nowrap rounded px-1.5 py-0.5 font-medium ${TEACHER_STATUS[status].cls}`}>
+                    {TEACHER_STATUS[status].text}
+                  </span>
+                  {was && !out && <div className="mt-0.5 text-slate-500">{addsTo(row, was)}</div>}
                 </td>
               </tr>
             )

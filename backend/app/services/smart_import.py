@@ -2415,15 +2415,79 @@ def _clean_person(name: str) -> str:
                     for w in n.split())
 
 
+_EMAIL = re.compile(r"[^@\s,;]+@[^@\s,;]+\.[A-Za-z]{2,}")
+# "28", "28 periods", "28 pds", "28/week", "28.0" from Excel: one number.
+_WORKLOAD = re.compile(r"(\d{1,2})(?:\.0)?\s*(?:periods?|pds?\.?|p\s*/\s*w|per\s*week|/\s*week|a\s*week)?", re.I)
+# A grades cell meaning every grade.
+_ALL_GRADES = {"all", "allgrades", "allclasses", "allstandards", "everygrade", "everyclass", "allsections"}
+
+
+def _check_fields(rec: dict) -> list[str]:
+    """A staff row's email and workload read as values, or left empty with a
+    note: what the preview shows is what's saved, and nothing is guessed."""
+    notes = []
+    email = rec.get("email", "")
+    if email:
+        if _EMAIL.fullmatch(email):
+            pass
+        else:
+            del rec["email"]
+            if _key(email) not in _NOTHING and _key(email) not in ("nill", "notavailable", "none"):
+                notes.append(f"“{email}” isn't an email address, so none is saved")
+    load = rec.get("max_periods_per_week", "")
+    if load:
+        m = _WORKLOAD.fullmatch(load.strip())
+        if m:
+            rec["max_periods_per_week"] = m.group(1)
+        else:
+            del rec["max_periods_per_week"]
+            if _key(load) not in _NOTHING:
+                notes.append(f"Workload “{load}” isn't one number, so no weekly maximum is set")
+    return notes
+
+
+def _teachers_across(sheets, school_subjects) -> list[list[str]] | None:
+    """Teachers' names along the top, subjects down the side, a mark where a
+    teacher teaches it - turned so each teacher is a row: [["Teacher",
+    subject...], [name, mark...]...]. None unless the side really is
+    subjects and the cells really are marks."""
+    known_here = {_key(s) for s in school_subjects}
+    for _, rows in sheets:
+        rows = [r for r in rows if any(c.strip() for c in r)]
+        if len(rows) < 3:
+            continue
+        head, body = rows[0], rows[1:]
+        names = [h.strip() for h in head[1:]]
+        side = [r[0].strip() for r in body if r and r[0].strip()]
+        cells = [c.strip() for r in body for c in r[1:len(head)] if c.strip()]
+        subjectish = sum(1 for s in side if _known(s) or _key(s) in known_here)
+        if (sum(1 for x in names if x) >= 2 and subjectish >= max(2, 0.7 * len(side)) and cells
+                and all(len(c) <= 3 for c in cells) and not any(_known(x) or _key(x) in known_here for x in names if x)):
+            out = [["Teacher"] + side]
+            for j, name in enumerate(names, start=1):
+                if name:
+                    out.append([name] + [(r[j].strip() if j < len(r) else "") for r in body if r and r[0].strip()])
+            return out
+    return None
+
+
 def smart_rows(kind: str, filename: str, content: bytes, school_subjects=(), school_grades=(),
-               ai=None, aliases: dict | None = None) -> tuple[list[dict], dict]:
+               ai=None, aliases: dict | None = None, review: bool = False) -> tuple[list[dict], dict]:
     """The file's rows keyed by bulk_import's field names, with subjects and
     grades already matched to the school's own, and an account of how it was
     read: {"sheet", "header_row", "layout", "read_as", "matched", "used_ai"}.
     `aliases`: the school's confirmed short forms, {"subject": {key: name},
     "teacher": {key: name}} (services/aliases.py) - read before anything
-    else and never asked about again."""
+    else and never asked about again.
+
+    review (the teachers import's preview, build_preview): a staff list read
+    for a coordinator to check - nothing guessed is applied before they say
+    yes, workloads and emails are read as values or flagged, people left out
+    are named. Other callers (last year's timetable reader) read as before."""
     ai = LiveAI() if ai is None else ai
+    # Read with care: a subject list always, a staff list when it's previewed.
+    careful = kind == "subjects" or (kind == "teachers" and review)
+    left_out: list[str] = []
     school_subjects, school_grades = list(school_subjects), list(school_grades)
     subject_aliases = (aliases or {}).get("subject") or {}
     teacher_aliases = (aliases or {}).get("teacher") or {}
@@ -2495,6 +2559,12 @@ def smart_rows(kind: str, filename: str, content: bytes, school_subjects=(), sch
     if class_tables:
         found_layout = None
     elif found_layout is None and kind == "teachers":
+        if review:
+            # "Class 6 | Class 7" over ticks is a column per grade, not a list of grades.
+            for i in [i for i, f in mapping.items() if f == "qualified_grades"]:
+                vals = [r[i].strip() for r in body if i < len(r) and r[i].strip()]
+                if re.search(r"\d|\b[ivx]+\b", headings[i], re.I) and vals and all(len(v) <= 3 for v in vals):
+                    del mapping[i]
         mapping = _rule_marks(headings, body, mapping, school_subjects, school_grades)
     if found_layout is not None:
         used_ai = True
@@ -2553,6 +2623,13 @@ def smart_rows(kind: str, filename: str, content: bytes, school_subjects=(), sch
             headings, body = listed[0], listed[1:]
             mapping = {0: "name"} | ({1: "qualified_subjects"} if kind == "teachers" and len(headings) > 1 else {})
             idx = -1
+    if not ({"name", "first_name"} & set(mapping.values())) and kind == "teachers" and review and not class_tables:
+        # Teachers across the top and subjects down the side, read without the AI.
+        across = _teachers_across(sheets, school_subjects)
+        if across:
+            layout = "teachers_across"
+            headings, body = across[0], across[1:]
+            mapping, idx = {0: "name"} | {j: "subject_mark" for j in range(1, len(headings))}, -1
     if not ({"name", "first_name"} & set(mapping.values())):
         what = "subject" if kind == "subjects" else "teacher"
         raise ValueError(
@@ -2610,17 +2687,35 @@ def smart_rows(kind: str, filename: str, content: bytes, school_subjects=(), sch
             rec["name"] = f"{first} {last}".strip()
         # Headings repeated down the sheet, totals, class labels, notes.
         subjects = [x for x in subjects if not is_label(x)]
+        notes_here: list[str] = []
         if kind == "teachers" and department and not subjects:
             subjects = list(department)
+            if review:
+                notes_here.append(f"Subjects from the heading above: {', '.join(department)}")
+        typed_name = rec.get("name", "")
         if kind == "teachers" and rec.get("name"):
+            if review:
+                # "Ramu (Driver)": the post written beside the name.
+                bracket = re.search(r"\(([^)]*)\)\s*$", rec["name"])
+                if bracket and not post and _NON_TEACHING.search(bracket.group(1)):
+                    post = bracket.group(1)
             if post and _NON_TEACHING.search(post) and not _TEACHING_POST.search(post):
+                if review:
+                    who = _clean_person(re.sub(r"[(][^)]*[)]\s*$", "", rec["name"]))
+                    left_out.append(f"{who} ({post.strip()})")
                 continue  # the principal, the office, the drivers: not on the timetable
             rec["name"] = _clean_person(rec["name"])
+            if review:
+                notes_here += _check_fields(rec)
         if rec.get("name") and not is_label(rec["name"]) and _key(rec["name"]) not in (
                 _NOT_A_TEACHER if kind == "teachers" else set()):
             if kind == "teachers" and _key(rec["name"]) in teacher_aliases:
                 rec["name"] = teacher_aliases[_key(rec["name"])]
+            if notes_here:
+                rec["__notes"] = notes_here
             raw_rows.append((rec, subjects, grades))
+        elif review and rec.get("name") and _key(rec["name"]) in _NOT_A_TEACHER:
+            left_out.append(f"{typed_name.strip()} (not a person's name)")
 
     # What the subject and grade values mean.
     from app.services.bulk_import import _resolve_grades
@@ -2629,7 +2724,7 @@ def smart_rows(kind: str, filename: str, content: bytes, school_subjects=(), sch
                            | ({r["name"] for r, _, _ in raw_rows} if kind == "subjects" else set()))
     grade_items = sorted({g for _, _, gs in raw_rows for g in gs})
     by_rule_subjects = _rule_subjects(subject_items, school_subjects, subject_aliases,
-                                      ambiguous_as_typed=kind == "subjects")
+                                      ambiguous_as_typed=careful)
     by_rule_grades = {g: _resolve_grades(g, school_grades)[0] for g in grade_items}
     unsure_grades = [g for g in grade_items if not by_rule_grades[g]]
     # What the school confirmed before isn't put to the AI or asked again.
@@ -2639,7 +2734,7 @@ def smart_rows(kind: str, filename: str, content: bytes, school_subjects=(), sch
         ask_items or unsure_grades) else None
     if answer:
         used_ai = True
-    subject_meaning = {i: (_checked(i, answer["subjects"][i], by_rule_subjects[i], keep_known=kind == "subjects")
+    subject_meaning = {i: (_checked(i, answer["subjects"][i], by_rule_subjects[i], keep_known=careful)
                            if answer and i in answer["subjects"] and i not in settled else by_rule_subjects[i])
                        for i in subject_items}
     grade_meaning = {g: by_rule_grades[g] or ((answer or {}).get("grades", {}).get(g) or []) for g in grade_items}
@@ -2653,8 +2748,8 @@ def smart_rows(kind: str, filename: str, content: bytes, school_subjects=(), sch
                          and subject_meaning[i] and low(subject_meaning[i]) != low(by_rule_subjects[i])
                          # On a subject list the AI keeping a name as typed is no rename
                          # to ask about ("Moral Science" stays Moral Science).
-                         and not (kind == "subjects" and low(subject_meaning[i]) == [i.lower()])}
-    if kind == "subjects":
+                         and not (careful and low(subject_meaning[i]) == [i.lower()])}
+    if careful:
         # "Games" as Physical Education: usually right, the school's to confirm.
         # Another spelling of the same name ("Art & Craft" as Art and Craft) isn't.
         doubtful_subjects |= {i for i in subject_items if i not in settled and _key(i) in _SOFT
@@ -2662,7 +2757,7 @@ def smart_rows(kind: str, filename: str, content: bytes, school_subjects=(), sch
                               and not all(_key(m) in _SOFT for m in subject_meaning[i])}
     # Kept as typed and not asked about: "Lang" with no reading at all, a
     # language slot - named to the school instead of guessed.
-    unclear = {} if kind != "subjects" else {
+    unclear = {} if not careful else {
         **{i: "could mean more than one subject, so it's kept as typed" for i in subject_items
            if _key(i) in _AMBIGUOUS and i not in doubtful_subjects and i not in settled},
         **{i: "is a language slot, not one subject: add the languages that fill it, or keep it as typed"
@@ -2688,7 +2783,7 @@ def smart_rows(kind: str, filename: str, content: bytes, school_subjects=(), sch
     out, notes, seen_names, row_items = [], [], set(), []
     room_conflicts: dict[str, list[str]] = {}
     for rec, subjects, grades in raw_rows:
-        row_notes = []
+        row_notes = list(rec.pop("__notes", []))
         for item in dict.fromkeys(subjects + ([rec["name"]] if kind == "subjects" else [])):
             if item in doubtful_subjects:
                 row_notes.append(f"“{item}” → {', '.join(subject_meaning[item])}?")
@@ -2727,7 +2822,10 @@ def smart_rows(kind: str, filename: str, content: bytes, school_subjects=(), sch
         else:
             canon = []
             for s in subjects:
-                for m in subject_meaning.get(s, []):
+                # Previewed: a reading only the AI made waits for a yes (make_questions),
+                # so the qualification stays as typed and "No" can't drop another one.
+                means = [s.strip()] if careful and s in doubtful_subjects else subject_meaning.get(s, [])
+                for m in means:
                     if m.lower() not in {c.lower() for c in canon}:
                         canon.append(m)
             if canon:
@@ -2737,8 +2835,21 @@ def smart_rows(kind: str, filename: str, content: bytes, school_subjects=(), sch
                 for g in grades:
                     m = grade_meaning.get(g) or []
                     (resolved.extend(m) if m else unknown.append(g))
-                # Unknown ones are left as typed, so the import names them.
-                rec["qualified_grades"] = ";".join(dict.fromkeys(resolved + unknown))
+                if careful and any(_key(g) in _ALL_GRADES for g in unknown):
+                    # "All": every grade, said plainly.
+                    unknown = [g for g in unknown if _key(g) not in _ALL_GRADES]
+                    resolved = []
+                    rec["qualified_grades"] = ""
+                    row_notes.append("Every grade")
+                elif careful and unknown and not resolved:
+                    # Nothing here to go on: shown as it will be saved, and said why.
+                    rec["qualified_grades"] = ""
+                    row_notes.append(f"{', '.join(f'“{g}”' for g in unknown)} isn't one of the school's grades: a new "
+                                     f"teacher would be eligible for every grade, so fix it in the sheet or on the "
+                                     f"teacher after importing")
+                else:
+                    # Unknown ones are left as typed, so the import names them.
+                    rec["qualified_grades"] = ";".join(dict.fromkeys(resolved + unknown))
         out.append(rec)
         row_items.append([raw_name] if kind == "subjects" else list(dict.fromkeys(subjects)))
 
@@ -2767,6 +2878,7 @@ def smart_rows(kind: str, filename: str, content: bytes, school_subjects=(), sch
                  # the readings only the AI made.
                  "row_items": row_items, "doubtful_items": {i: subject_meaning[i] for i in doubtful_subjects},
                  "unclear": unclear,
+                 "held": careful and kind == "teachers", "left_out": left_out,
                  # A subject given different room types on its duplicate rows.
                  "room_conflicts": {k: list(dict.fromkeys(v)) for k, v in room_conflicts.items()}}
 
@@ -2956,7 +3068,10 @@ def make_questions(kind: str, rows: list[dict], info: dict, school_subjects=(), 
         mine = list(dict.fromkeys(r["name"] for r in rows))
         have = {_norm(t) for t in school_teachers}
         mine_new = [m for m in mine if _norm(m) not in have]
-        for a, b in look_alike_people(mine_new + [t for t in school_teachers if _norm(t) not in {_norm(m) for m in mine}]):
+        # Every teacher already here is compared with the sheet's new names - also
+        # one the sheet names exactly ("Kavitha Rao"), so "K. Rao" is still asked about.
+        pool = mine_new + list(dict.fromkeys(school_teachers))
+        for a, b in look_alike_people(pool):
             a_here, b_here = _norm(a) in have, _norm(b) in have
             if a_here and b_here:
                 continue
@@ -3013,7 +3128,7 @@ def make_questions(kind: str, rows: list[dict], info: dict, school_subjects=(), 
 
     # "Hindi Course-B", "Mathematics (Standard)", "Music (Vocal)" beside the
     # school's Hindi, Mathematics, Music: the same subject, or its own?
-    if kind == "subjects":
+    if kind == "subjects" or info.get("held"):
         asked = {q["id"] for q in questions}
         for sheet in named:
             if _norm(sheet) in known:
@@ -3041,6 +3156,11 @@ def make_questions(kind: str, rows: list[dict], info: dict, school_subjects=(), 
         if kind == "subjects":
             # The row still has the name as typed (smart_rows): "Yes" renames it.
             yes = [{"row": n, "field": field, "remove": [item], "add": [means[0]]} for n in where]
+            no = []
+        elif info.get("held"):
+            # A previewed staff list keeps the qualification as typed: "Yes" makes it
+            # the AI's reading, "No" leaves it - and no other qualification is touched.
+            yes = [{"row": n, "field": field, "remove": [item], "add": list(means)} for n in where]
             no = []
         else:
             yes = []
@@ -3104,6 +3224,17 @@ def school_context(db: Session, school_id: int) -> tuple[list[str], list[str]]:
     return subjects, grades
 
 
+def _teachers_now(db: Session, school_id: int) -> dict[str, dict]:
+    """Each teacher already here as they are now - what an import adds to."""
+    from app.models.school import Teacher
+
+    names = {s.id: s.name for s in db.query(Subject).filter(Subject.school_id == school_id)}
+    return {t.name: {"subjects": [names[i] for i in (t.qualified_subject_ids or []) if i in names],
+                     "grades": list(t.qualified_grades or []), "email": t.email or "",
+                     "max_periods_per_week": t.max_periods_per_week}
+            for t in db.query(Teacher).filter(Teacher.school_id == school_id)}
+
+
 def build_preview(db: Session, school_id: int, kind: str, filename: str, content: bytes, ai=None) -> dict:
     """Everything the school sees before anything is saved: how the sheet
     was read, every row as it will be saved, what's doubtful and what to
@@ -3115,8 +3246,12 @@ def build_preview(db: Session, school_id: int, kind: str, filename: str, content
     school_subjects, school_grades = school_context(db, school_id)
     known_forms = {k: short_forms.lookup(db, school_id, k) for k in short_forms.KINDS}
     rows, info = smart_rows(kind, filename, content, school_subjects=school_subjects,
-                            school_grades=school_grades, ai=ai, aliases=known_forms)
+                            school_grades=school_grades, ai=ai, aliases=known_forms, review=kind == "teachers")
     checks, check_notes = check_rows(kind, rows, school_subjects, school_grades, look_alikes=False)
+    if info.get("left_out"):
+        gone = info["left_out"]
+        checks.append(f"Left out, not teachers: {', '.join(gone[:8])}{'…' if len(gone) > 8 else ''}. "
+                      f"Add any who do teach on the Teachers page.")
     for item, why in info.get("unclear", {}).items():
         checks.append(f"“{item}” {why}.")
     if kind == "subjects":
@@ -3161,4 +3296,6 @@ def build_preview(db: Session, school_id: int, kind: str, filename: str, content
         "questions": questions,
         "new_subjects": new_subjects,
         **({"existing_subjects": existing, "used_ai": bool(info.get("used_ai"))} if kind == "subjects" else {}),
+        **({"existing_teachers": _teachers_now(db, school_id), "used_ai": bool(info.get("used_ai"))}
+           if kind == "teachers" else {}),
     }

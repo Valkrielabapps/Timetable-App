@@ -22,6 +22,40 @@ from app.services.bulk_import import TEMPLATES, import_teachers
 
 router = APIRouter(prefix="/api/teachers", tags=["teachers"])
 
+_TEACHER_FIELDS = ("name", "email", "max_periods_per_week", "qualified_subjects", "qualified_grades")
+
+
+def _clean_teacher_rows(raw: list[dict]) -> tuple[list[dict], list[str]]:
+    """The previewed staff rows, keeping only what a teacher has: a name
+    under 100 characters, an email that is one, a workload that's one number.
+    A grades value is kept even when empty - empty is "every grade" for a new
+    teacher. Returns (rows, what was skipped and why)."""
+    from app.services.smart_import import _EMAIL, _WORKLOAD
+
+    rows, skipped = [], []
+    for r in raw:
+        row = {k: (r.get(k) or "").strip() for k in _TEACHER_FIELDS if k in r}
+        name = row.get("name", "")
+        if not name:
+            skipped.append("A row with no teacher's name was skipped.")
+            continue
+        if len(name) > 100:
+            skipped.append(f"“{name[:40]}…” is longer than 100 characters, so it was skipped.")
+            continue
+        if row.get("email") and not _EMAIL.fullmatch(row["email"]):
+            skipped.append(f"{name}: “{row['email'][:60]}” isn't an email address, so none was saved.")
+            del row["email"]
+        load = row.get("max_periods_per_week", "")
+        if load:
+            m = _WORKLOAD.fullmatch(load)
+            if m and 1 <= int(m.group(1)) <= 80:
+                row["max_periods_per_week"] = m.group(1)
+            else:
+                skipped.append(f"{name}: workload “{load[:20]}” isn't a number of periods, so none was saved.")
+                del row["max_periods_per_week"]
+        rows.append(row)
+    return rows, skipped
+
 
 def _drop_stale_subjects(db: Session, ids, already: list[int] | None, school_id: int):
     """Drop subject ids the teacher already had that no longer exist.
@@ -217,12 +251,15 @@ def commit_teachers_import(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Save the rows the school saw in the preview, as they were shown."""
+    """Save the rows the school saw in the preview, as they were shown - and
+    only what a teacher has. A row or value that can't be saved is named back
+    to the school, never dropped without a word."""
     school_id = payload.school_id
     require_school_access(db, current_user, school_id, min_role="admin")
-    rows = payload.rows
+    rows, skipped = _clean_teacher_rows(payload.rows)
     new_subjects = add_missing_subjects(db, school_id, rows)
     result = import_teachers(db, school_id, rows)
+    result.errors = skipped + result.errors
     # The short forms its answers confirmed, never asked about again.
     if payload.remember:
         short_forms.remember_many(db, school_id, payload.remember, source="teachers")

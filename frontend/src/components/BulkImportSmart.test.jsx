@@ -45,11 +45,11 @@ describe('importing a school’s own staff list', () => {
     expect(within(box).getByText('“Comp Sci” as Computer Science?').tagName).toBe('MARK')
     expect(within(box).getByText(/Worth checking/)).toBeInTheDocument()
     expect(within(box).getByText(/1 new subject will be added: Physics/)).toBeInTheDocument()
-    // First eight rows, plus Anil's further down because he has a note.
-    expect(within(box).getByText('Mathematics, Physics')).toBeInTheDocument()
+    // Every row, each one correctable; Anil's has a note.
+    expect(within(box).getByDisplayValue('Mathematics; Physics')).toBeInTheDocument()
     expect(within(box).getByText('No subjects').closest('tr')).toHaveClass('bg-amber-50')
-    expect(within(box).queryByText('Teacher 7')).not.toBeInTheDocument()
-    expect(within(box).getByText(/and 1 more row/)).toBeInTheDocument()
+    expect(within(box).getByDisplayValue('Teacher 7')).toBeInTheDocument()
+    expect(within(box).queryByText(/more row/)).not.toBeInTheDocument()
     expect(api.bulkImportCommit).not.toHaveBeenCalled()
     expect(api.bulkImport).not.toHaveBeenCalled()
 
@@ -121,8 +121,9 @@ describe('importing a school’s own staff list', () => {
     expect(within(box).getByRole('button', { name: 'Answer the question to import' })).toBeDisabled()
     fireEvent.click(within(box).getByLabelText('No, keep “Comp Sci” as its own subject'))
     // The table shows the rows as they'll now be saved.
-    expect(within(box).getAllByText('Kavita Khana')).toHaveLength(2)
-    expect(within(box).getByText('Hindi, Comp Sci')).toBeInTheDocument()
+    expect(within(box).getAllByDisplayValue('Kavita Khana')).toHaveLength(2)
+    expect(within(box).getByDisplayValue('Hindi; Comp Sci')).toBeInTheDocument()
+    expect(within(box).getAllByText('Also on another row: combined into one teacher')).toHaveLength(2)
 
     fireEvent.click(within(box).getByRole('button', { name: 'Import 3 teachers' }))
     await waitFor(() => expect(api.bulkImportCommit).toHaveBeenCalled())

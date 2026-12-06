@@ -45,6 +45,10 @@ class BulkPreviewOut(BaseModel):
     # took part (False: read by the built-in rules alone).
     existing_subjects: list[str] = []
     used_ai: bool | None = None
+    # A staff list: each teacher already here as they are now ({name:
+    # {subjects, grades, email, max_periods_per_week}}), so each row can say
+    # whether it's new or what it adds to someone already here.
+    existing_teachers: dict[str, dict] = {}
 
 
 class BulkCommitIn(BaseModel):
