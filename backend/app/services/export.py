@@ -139,7 +139,9 @@ def _row_label(data: dict, order: int) -> str:
     present = [p for p in present if p]
     lesson = next((p for p in present if p.id in data["numbers"]), None)
     if lesson is not None:
-        return f"Period {data['numbers'][lesson.id]}"
+        # The bell time, when the period's name carries one ("Period 1 (07:50-08:30)").
+        m = re.search(r"\d{1,2}[:.]\d{2}\s*[-–]\s*\d{1,2}[:.]\d{2}", lesson.label or "")
+        return f"Period {data['numbers'][lesson.id]}" + (f" ({m.group(0)})" if m else "")
     kind = present[0].kind if present else "break"
     if kind == "break":
         return next((p.label for p in present if p.label), None) or "Break"

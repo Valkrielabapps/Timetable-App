@@ -1114,7 +1114,18 @@ def _commit(db: Session, school_id: int, plan: dict, answers: dict) -> dict:
                         db.add(Period(school_id=school_id, day_of_week=int(d), order=order, label=name, kind="break"))
                         order += 1
         db.flush()
-    groups_by_key = {(_norm(g.grade or ""), _norm(g.name)): g for g in s["groups"]}
+    elif week.get("bell_times"):
+        # The week was already set up: last year's bell times go on its
+        # periods that don't have a time yet ("Period 1" -> "Period 1 (07:50-08:30)").
+        bells = {int(k): str(v) for k, v in (week.get("bell_times") or {}).items()}
+        from app.services.timetable_structure import lesson_numbers as _numbers
+        existing = db.query(Period).filter(Period.school_id == school_id).all()
+        nums = _numbers(existing)
+        for p in existing:
+            n = nums.get(p.id)
+            if n in bells and not re.search(r"\d[:.]\d{2}", p.label or ""):
+                p.label = f"{p.label or f'Period {n}'} ({bells[n]})"[:80]
+    groups_by_key ={(_norm(g.grade or ""), _norm(g.name)): g for g in s["groups"]}
     group_of_label: dict[str, ClassGroup] = {}
 
     def section_names(table) -> list[str]:

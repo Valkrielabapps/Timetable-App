@@ -1965,6 +1965,16 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
                 shown[k] = w
     # A name and an initial ("F. Joseph", "Joseph F.", "Farzana J"): the
     # word, the letter, and whether the letter is written with a full stop.
+    # Initials written with a full stop in the cells as typed ("Joseph F.",
+    # "F. Joseph") - the stop is gone once a cell is split into names.
+    dotted_pairs = set()
+    for b in blocks:
+        for text in b["cells"].values():
+            t = text if isinstance(text, str) else " ".join(map(str, text[1] if len(text) > 1 else text))
+            for w, l in re.findall(r"(?<![A-Za-z])([A-Za-z]{2,})\s+([A-Za-z])\.", t):
+                dotted_pairs.add((w.lower(), l.lower()))
+            for l, w in re.findall(r"(?<![A-Za-z])([A-Za-z])\.\s*([A-Za-z]{2,})", t):
+                dotted_pairs.add((w.lower(), l.lower()))
     forms: dict[str, tuple] = {}
     for k in tally:
         if k in full:
@@ -1973,7 +1983,12 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
         toks = re.findall(r"[a-z]+", w.lower())
         longs, letters1 = [t for t in toks if len(t) > 1], [t for t in toks if len(t) == 1]
         if len(longs) == 1 and len(letters1) == 1:
-            forms[k] = (longs[0], letters1[0], bool(re.search(r"(?<![A-Za-z])[A-Za-z]\.", w)))
+            letter_first = toks.index(letters1[0]) < toks.index(longs[0])
+            dotted = bool(re.search(r"(?<![A-Za-z])[A-Za-z]\.", w)) or (
+                not letter_first and (longs[0], letters1[0]) in dotted_pairs)
+            # "Farzana J": a first name and the surname's letter. Anything
+            # else ("F. Joseph", "Joseph F.") is a surname and a first initial.
+            forms[k] = (longs[0], letters1[0], dotted, not letter_first and not dotted)
     # Spelling slips between whole names: "ISSAC" and "ISAAC", "SWATHI" and "SWATHY".
     # Two names with an initial are never a slip of each other: "Joseph F"
     # and "Joseph K" are two people (matched by their letters below).
@@ -1989,9 +2004,13 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
     # name, and the J of Joseph, against the F of Farzana) - joined when
     # nobody else fits those letters.
     by_form: dict[tuple, list] = {}
-    for k, (word, letter, _) in forms.items():
-        by_form.setdefault((word, letter), []).append(k)
-    partner = {f: [g for g in by_form if g != f and g[0].startswith(f[1]) and f[0].startswith(g[1])]
+    for k, (word, letter, _, first_name) in forms.items():
+        by_form.setdefault((word, letter, first_name), []).append(k)
+    # A first-name form ("Farzana J") with a surname form ("F. Joseph") whose
+    # letters cross - never two surname forms ("K. Agarwal", "A. Kulkarni":
+    # two people).
+    partner = {f: [g for g in by_form if g != f and f[2] != g[2]
+                   and g[0].startswith(f[1]) and f[0].startswith(g[1])]
                for f in by_form}
     done = set()
     for f in by_form:
@@ -2002,21 +2021,26 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
             group.append(partner[f][0])
         done.update(group)
         keys = [k for g in group for k in by_form[g]]
+        # The whole name written somewhere (a class teacher's line: "Mrs. Rina
+        # Pillai" for the "R. Pillai" in the cells), when only one fits.
+        sur = next((g for g in group if not g[2]), None)
+        given = next((g for g in group if g[2]), None)
+        whole = [f for f in full if sur and len(full[f].split()) >= 2
+                 and _lk(full[f].split()[-1]) == sur[0] and _lk(full[f].split()[0]).startswith(sur[1])
+                 and (not given or _lk(full[f].split()[0]) == given[0])]
+        if len(whole) == 1:
+            for k in keys:
+                same[k] = whole[0]
+            continue
         if len(keys) < 2:
             continue
         main = max(keys, key=lambda k: (tally[k], k))
         for k in keys:
             if k != main:
                 same[k] = main
-        if len(group) == 2:
-            # The whole name: the word written beside a dotted initial
-            # ("F. Joseph", "Joseph F.") is the surname, the word beside a
-            # bare one ("Farzana J") the first name.
-            dotted = [g for g in group if any(forms[k][2] for k in by_form[g])]
-            bare = [g for g in group if any(not forms[k][2] for k in by_form[g])]
-            if len(dotted) == 1 and len(bare) >= 1 and [g for g in bare if g != dotted[0]]:
-                first = next(g for g in bare if g != dotted[0])
-                shown[main] = f"{first[0].title()} {dotted[0][0].title()}"
+        if given and sur:
+            # The whole name from the two forms: "Farzana J" + "F. Joseph".
+            shown[main] = f"{given[0].title()} {sur[0].title()}"
     for k in list(same):
         seen_k = {k}
         while same[k] in same and same[k] not in seen_k:

@@ -85,3 +85,15 @@ def test_no_class_in_rivelles_own_export_is_not_a_subject():
     tables = _timetables_from([a, b])
     ukg = next(t for t in tables if "UKG" in t["label"])
     assert [l["subject"] for l in ukg["lessons"]] == ["EVS"]
+
+
+def test_two_surnames_with_initials_are_never_joined_and_a_class_teachers_full_name_is_used():
+    # "K. Agarwal" and "A. Kulkarni" are two people (both a first initial
+    # and a surname); "R. Pillai" in the cells is the class teacher Rina Pillai.
+    a = _block(("1", "A"), {(1, 2): "Dance\nMrs. K. Agarwal", (0, 1): "Maths\nMrs. R. Pillai",
+                            (0, 2): "Hindi\nMr. T. Reddy"})
+    a["class_teacher"] = "Rina Pillai"
+    b = _block(("5", "B"), {(1, 2): "Maths\nMrs. A. Kulkarni", (0, 1): "Hindi\nMr. T. Reddy",
+                            (0, 2): "Maths\nMrs. A. Kulkarni"})
+    names = _teachers(_timetables_from([a, b]))
+    assert {"K. Agarwal", "A. Kulkarni", "Rina Pillai", "T. Reddy"} == names
