@@ -1783,6 +1783,27 @@ def _staff_name(name: str) -> str:
     return " ".join(w[:1].upper() + w[1:].lower() if w.isupper() or w.islower() else w for w in n.split())
 
 
+_TITLE_GENDER = re.compile(r"\b(mrs|mr|ms|miss|smt|shri|sri|kum)\b\.?\s*([A-Za-z][A-Za-z .'’]{0,40})", re.I)
+_WOMEN = {"mrs", "ms", "miss", "smt", "kum"}
+
+
+def _title_genders(text) -> dict[str, str]:
+    """{name key: "m" | "f"} for each name written with a title in a cell:
+    "Value Education" over "Mrs. S. Mishra" -> {"smishra": "f"}."""
+    out = {}
+    for m in _TITLE_GENDER.finditer(text if isinstance(text, str) else ""):
+        k = _lk(m.group(2).strip(" .'’"))
+        if k:
+            out[k] = "f" if m.group(1).lower() in _WOMEN else "m"
+    return out
+
+
+def _title_gender(text: str) -> str | None:
+    """"m" or "f" from the first title in a line ("Mrs. Bindu Shetty"), or None."""
+    m = _TITLE_GENDER.search(text or "")
+    return ("f" if m.group(1).lower() in _WOMEN else "m") if m else None
+
+
 def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> list[dict]:
     """staff: the school's own list [{"name", "subjects"}], when there is
     one - every short spelling is then matched to a real name on it, using
@@ -1823,6 +1844,7 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
     # Every cell as (section, subject code, teacher spellings).
     raw = []
     slot_of = []  # (day, period) of each raw cell, in step with raw
+    text_of = []  # each raw cell's text as written, in step with raw
     heading_of = []  # a block's own name written over its groups, in step with raw
     unread: dict[int, list] = {}  # cells that couldn't be read, per block
     for b in blocks:
@@ -1844,8 +1866,31 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
             last[day] = subj
             if subj:
                 raw.append((b, subj, who))
+                text_of.append(text)
                 slot_of.append((day, n))
                 heading_of.append(block_heading(text) if isinstance(text, str) else "")
+    # Mr. and Mrs. with one initial and surname ("Mr. S. Mishra" for Hindi,
+    # "Mrs. S. Mishra" for Value Education) are two people: where the file
+    # writes one name both ways, the title stays on it. Nobody is matched to
+    # a class teacher's full name of the other title (see `whole` below).
+    cell_genders = [_title_genders(t) for t in text_of]
+    gender_seen: dict[str, set] = {}
+    for (_, _, ws), gs in zip(raw, cell_genders):
+        for w in ws:
+            if gs.get(_lk(w)):
+                gender_seen.setdefault(_lk(w), set()).add(gs[_lk(w)])
+    gender_of = {k: next(iter(v)) for k, v in gender_seen.items() if len(v) == 1}
+    both = {k for k, v in gender_seen.items() if len(v) > 1}
+    if both:
+        for i, ((b, s, ws), gs) in enumerate(zip(raw, cell_genders)):
+            kept = []
+            for w in ws:
+                g = gs.get(_lk(w)) if _lk(w) in both else None
+                if g:
+                    w = f"{'Mrs' if g == 'f' else 'Mr'}. {w}"
+                    gender_of[_lk(w)] = g
+                kept.append(w)
+            raw[i] = (b, s, kept)
     # Subject codes: rare typos join a common spelling ("BIP" -> "BIO",
     # "EN 2" -> "ENG 2").
     codes = Counter(_ck(s) for _, s, _ in raw)
@@ -1893,9 +1938,12 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
                 code_of[c] = best
     # Teachers: the class teachers' full names, and every spelling in the cells.
     full = {}
+    full_gender = {}
     for b in blocks:
         if b["class_teacher"]:
             full[_lk(b["class_teacher"])] = b["class_teacher"]
+            if b.get("class_teacher_gender"):
+                full_gender[_lk(b["class_teacher"])] = b["class_teacher_gender"]
     count = Counter(_lk(w) for _, _, ws in raw for w in ws if _lk(w))
     by_subject: dict[str, set] = {}
     by_place: dict[tuple, set] = {}
@@ -1994,6 +2042,8 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
             continue
         w = shown.get(k, k)
         toks = re.findall(r"[a-z]+", w.lower())
+        if toks and toks[0] in ("mr", "mrs") and gender_of.get(k):
+            toks = toks[1:]   # "Mrs. S. Mishra": the title isn't a word of the name
         longs, letters1 = [t for t in toks if len(t) > 1], [t for t in toks if len(t) == 1]
         if len(longs) == 1 and len(letters1) == 1:
             letter_first = toks.index(letters1[0]) < toks.index(longs[0])
@@ -2030,11 +2080,11 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
     # nobody else fits those letters.
     by_form: dict[tuple, list] = {}
     for k, (word, letter, _, first_name) in forms.items():
-        by_form.setdefault((word, letter, first_name), []).append(k)
+        by_form.setdefault((word, letter, first_name, gender_of.get(k)), []).append(k)
     # A first-name form ("Farzana J") with a surname form ("F. Joseph") whose
     # letters cross - never two surname forms ("K. Agarwal", "A. Kulkarni":
     # two people).
-    partner = {f: [g for g in by_form if g != f and f[2] != g[2]
+    partner = {f: [g for g in by_form if g != f and f[2] != g[2] and (f[3] == g[3] or not f[3] or not g[3])
                    and g[0].startswith(f[1]) and f[0].startswith(g[1])]
                for f in by_form}
     done = set()
@@ -2052,7 +2102,9 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
         given = next((g for g in group if g[2]), None)
         whole = [f for f in full if sur and len(full[f].split()) >= 2
                  and _lk(full[f].split()[-1]) == sur[0] and _lk(full[f].split()[0]).startswith(sur[1])
-                 and (not given or _lk(full[f].split()[0]) == given[0])]
+                 and (not given or _lk(full[f].split()[0]) == given[0])
+                 # Mr. R. Mathew is never Mrs. Rekha Mathew.
+                 and not (sur[3] and full_gender.get(f) and sur[3] != full_gender[f])]
         if len(whole) == 1:
             for k in keys:
                 same[k] = whole[0]

@@ -648,68 +648,81 @@ def _pdf(grids, n_days: int, school_name: str = "", free_plan: bool = False, bra
         n_breaks = sum(1 for r in cells_rows if r["is_break"])
         n_lessons = max(len(cells_rows) - n_breaks, 1)
         break_h = 0.6 * cm
-        base_h = min(1.6 * cm, max(1.0 * cm, (usable_h - header_h - n_breaks * break_h) / n_lessons))
-        # Each row's height is settled after the loop: None for a break (fixed
-        # height), else what its tallest cell needs.
-        needs: list[float | None] = []
-        teaching_index = 0
-
-        for r_i, row in enumerate(cells_rows, start=1):
-            if row["is_break"]:
-                table_rows.append(["", Paragraph(_esc(row["label"]), break_style)] + [""] * (n_days - 1))
-                style += [
-                    ("SPAN", (1, r_i), (-1, r_i)),
-                    ("BACKGROUND", (0, r_i), (-1, r_i), _GREEN_TINT),
-                ]
-                needs.append(None)
-                continue
-
-            need = 0.0
-            out = [Paragraph(_esc(row["label"]), period_cell)]
-            for cell in row["cells"]:
-                parts = []
-                many = len(cell["lessons"]) > 1
-                big, small, tiny = (10.5, 9, 8) if many else (12.5, 10.5, 9)
-                if cell["block"]:
-                    parts.append(f'<font color="#047857" size="{tiny}"><b>{_esc(cell["block"].upper())}</b></font>')
-                for subject, who, room in cell["lessons"]:
-                    piece = f'<font color="#171717" size="{big}"><b>{_esc(subject)}</b></font>'
-                    if who:
-                        piece += f'<br/><font size="{small}">{_esc(who)}</font>'
-                    if room:
-                        piece += f'<br/><font color="#737373" size="{tiny}">{_esc(room)}</font>'
-                    parts.append(piece)
-                if parts:
-                    para = Paragraph("<br/>".join(parts), lesson_many if many else lesson)
-                    out.append(para)
-                    # Measured, not estimated: the height the text really takes
-                    # at this column's width, wrapping included, so the row grows
-                    # to fit and nothing spills over the cell edge.
-                    need = max(need, para.wrap(day_w - 12, 10_000)[1])
-                elif cell["exists"] and meta["mode"] == "teacher":
-                    out.append(Paragraph("Free", free))
-                else:
-                    out.append("")
-            table_rows.append(out)
-            stripe = _STRIPE if teaching_index % 2 else colors.white
-            style += [
-                ("BACKGROUND", (1, r_i), (-1, r_i), stripe),
-                ("BACKGROUND", (0, r_i), (0, r_i), _PERIOD_COL),
-            ]
-            teaching_index += 1
-            needs.append(need + 12)
-
-        # Rows share the page: a row with a lot in it (an elective block) takes
-        # what it needs, and the others give up space to make room, down to a
-        # floor - so the week stays on one page rather than its last period
-        # spilling onto the next.
         avail = usable_h - header_h - n_breaks * break_h
         floor = 0.85 * cm
 
-        def total(b):
+        def build(scale: float):
+            """The rows with the lesson text at `scale` of its size, their
+            styles, and what each row needs (None for a break)."""
+            body, row_style, needs = [], [], []
+            teaching_index = 0
+            for r_i, row in enumerate(cells_rows, start=1):
+                if row["is_break"]:
+                    body.append(["", Paragraph(_esc(row["label"]), break_style)] + [""] * (n_days - 1))
+                    row_style.extend([
+                        ("SPAN", (1, r_i), (-1, r_i)),
+                        ("BACKGROUND", (0, r_i), (-1, r_i), _GREEN_TINT),
+                    ])
+                    needs.append(None)
+                    continue
+
+                need = 0.0
+                out = [Paragraph(_esc(row["label"]), period_cell)]
+                for cell in row["cells"]:
+                    parts = []
+                    many = len(cell["lessons"]) > 1
+                    big, small, tiny = (round(x * scale, 1) for x in ((10.5, 9, 8) if many else (12.5, 10.5, 9)))
+                    if cell["block"]:
+                        parts.append(f'<font color="#047857" size="{tiny}"><b>{_esc(cell["block"].upper())}</b></font>')
+                    for subject, who, room in cell["lessons"]:
+                        piece = f'<font color="#171717" size="{big}"><b>{_esc(subject)}</b></font>'
+                        if who:
+                            piece += f'<br/><font size="{small}">{_esc(who)}</font>'
+                        if room:
+                            piece += f'<br/><font color="#737373" size="{tiny}">{_esc(room)}</font>'
+                        parts.append(piece)
+                    if parts:
+                        base = lesson_many if many else lesson
+                        style_here = base if scale == 1 else ParagraphStyle(
+                            f"{base.name}{scale}", parent=base, fontSize=base.fontSize * scale,
+                            leading=base.leading * scale)
+                        para = Paragraph("<br/>".join(parts), style_here)
+                        out.append(para)
+                        # Measured, not estimated: the height the text really takes
+                        # at this column's width, wrapping included, so the row grows
+                        # to fit and nothing spills over the cell edge.
+                        need = max(need, para.wrap(day_w - 12, 10_000)[1])
+                    elif cell["exists"] and meta["mode"] == "teacher":
+                        out.append(Paragraph("Free", free))
+                    else:
+                        out.append("")
+                body.append(out)
+                stripe = _STRIPE if teaching_index % 2 else colors.white
+                row_style.extend([
+                    ("BACKGROUND", (1, r_i), (-1, r_i), stripe),
+                    ("BACKGROUND", (0, r_i), (0, r_i), _PERIOD_COL),
+                ])
+                teaching_index += 1
+                needs.append(need + 12)
+            return body, row_style, needs
+
+        def total(b, needs):
             return sum(max(b, n) for n in needs if n is not None)
 
-        while base_h > floor and total(base_h) > avail:
+        # Rows share the page: a row with a lot in it (an elective block) takes
+        # what it needs, and the others give up space to make room, down to a
+        # floor. When even that is too tall - long names wrapping in every
+        # cell ("Sanjay Mishra (Value Education)"), a teacher's class under
+        # each lesson - the text steps down in size until the week fits, so
+        # its last period never spills onto a page of its own with no title.
+        for scale in (1.0, 0.92, 0.85, 0.78, 0.72, 0.66):
+            body, row_style, needs = build(scale)
+            if total(floor, needs) <= avail:
+                break
+        table_rows += body
+        style += row_style
+        base_h = min(1.6 * cm, max(1.0 * cm, (usable_h - header_h - n_breaks * break_h) / n_lessons))
+        while base_h > floor and total(base_h, needs) > avail:
             base_h -= 1
         heights = [header_h] + [break_h if n is None else max(base_h, n) for n in needs]
         table = Table(table_rows, colWidths=[period_w] + [day_w] * n_days, rowHeights=heights, repeatRows=1)

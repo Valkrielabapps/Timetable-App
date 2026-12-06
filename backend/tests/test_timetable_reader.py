@@ -212,6 +212,47 @@ def test_a_real_staff_timetable_is_read_and_saved_exactly(client):
         db.close()
 
 
+def test_mr_and_mrs_with_one_initial_are_two_people_and_every_week_prints_on_its_page(client):
+    """Meghmalhar Convent's class timetables (Word, a table per class,
+    teachers as "Mrs. S. Kulkarni"): Mr. S. Mishra (Hindi) is the class
+    teacher Sanjay Mishra, Mrs. S. Mishra (Value Education) someone else;
+    Mr. R. Mathew is never Mrs. Rekha Mathew; of the two M. Raos only one is
+    the class teacher Mahesh Rao. Then the PDF: one page a week, titled."""
+    import pdfplumber
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "school-imports" / "real" / "other-school" / \
+        "04_Meghmalhar_Convent_class_timetables.docx"
+    if not path.exists():
+        pytest.skip("real school files are kept out of git (school-imports/real/)")
+    sid, h = _school(client)
+    p = _preview(client, sid, h, path.name, path.read_bytes())
+    same = {q["id"]: q for q in p["questions"] if q["id"].startswith("same:")}
+    assert list(same) == ["same:Mahesh Rao"]
+    assert "Mahesh Rao, M. Rao (Library)" in same["same:Mahesh Rao"]["options"][0]["label"]
+    answers = {q["id"]: q["suggested"] for q in p["questions"]}
+    r = client.post("/api/class-plan/commit", json={"school_id": sid, "plan": p["plan"], "answers": answers}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["kept_as_version"]["lessons"] == 1280
+    db = SessionLocal()
+    try:
+        names = {t.name for t in db.query(Teacher).filter_by(school_id=sid)}
+        assert {"Sanjay Mishra", "Mrs. S. Mishra", "Rekha Mathew", "Mr. R. Mathew", "Mahesh Rao",
+                "M. Rao (Library)"} <= names
+        assert not any("(Value Education)" in n or "(Sanskrit)" in n for n in names)
+        tt = db.query(Timetable).filter_by(school_id=sid).order_by(Timetable.id.desc()).first().id
+    finally:
+        db.close()
+    pdf = client.get(f"/api/timetables/{tt}/export?format=pdf", headers=h)
+    assert pdf.status_code == 200
+    with pdfplumber.open(io.BytesIO(pdf.content)) as doc:
+        titles = [(page.extract_text() or "").split("\n")[1] for page in doc.pages]
+    # Every page starts with its class or teacher - none is the end of the
+    # page before, spilt over.
+    assert not [t for t in titles if t.startswith("Period")]
+    assert sum(t.startswith("Grade") for t in titles) == 32
+
+
 def test_a_name_split_in_two_becomes_two_teachers(client):
     sid, h = _school(client)
     rows = grid("VI A", [["ENG-PRIYA", "MAT-RAVI", "SCI-ANU", "SST-JOHN", "ART-RAVI"]] * 5, breaks="") \

@@ -492,6 +492,17 @@ def _class_teacher(lines: list[str], rows: list[list[str]] | None = None) -> str
     return name
 
 
+def _class_teacher_gender(lines: list[str]) -> str | None:
+    """"f" for "Class Teacher : Mrs. Bindu Shetty", "m" for Mr., else None."""
+    from app.services.smart_import import _title_gender
+
+    for ln in lines:
+        m = _CLASS_TEACHER.search(ln)
+        if m:
+            return _title_gender(m.group(1))
+    return None
+
+
 def _class_teacher_in(lines: list[str]) -> str:
     from app.services.smart_import import _TITLED
 
@@ -692,7 +703,8 @@ def read_timetable(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] 
         if not sec or sec in seen:
             continue
         seen.add(sec)
-        block = {"section": sec, "class_teacher": _class_teacher(g["title"], g.get("title_rows")), "cells": cells,
+        block = {"section": sec, "class_teacher": _class_teacher(g["title"], g.get("title_rows")),
+                 "class_teacher_gender": _class_teacher_gender(g["title"]), "cells": cells,
                  "days": set(g["days"]), "bells": g["bells"], "breaks": g["breaks"], "sure": True}
         blocks.append(block)
         by_section[sec] = block
@@ -801,6 +813,22 @@ def same_names(sections: list[dict], blocks: list[dict], staff: list[dict] | Non
                 label = base.replace(f"{name} (", f"{name} {k} (", 1)
                 k += 1
             labels[c] = label
+        # A class teacher's full name ("Mahesh Rao", class teacher of II D)
+        # given to "M. Rao" in the cells belongs to one of them at most: the
+        # one who teaches the class teacher's own class most keeps it, the
+        # others go by the initial ("M. Rao (Library)") until the school says.
+        own = {s["label"] for s in sections if s.get("class_teacher") == name}
+        words = name.split()
+        if own and len(words) >= 2:
+            load = Counter()
+            for u, c in colour.items():
+                if u[1] in own:
+                    load[c] += len(units[u])
+            if load:
+                keeper = max(people, key=lambda c: (load[c], -c))
+                short = f"{words[0][0]}. {' '.join(words[1:])}"
+                for c in people:
+                    labels[c] = name if c == keeper else labels[c].replace(name, short, 1)
         example = next(((t, d, p, sorted(labs)) for (t, d, p), labs in sorted(at.items(), key=lambda x: (x[0][1], x[0][2]))
                         if t == name and len(labs) > 1), None)
         # How likely two people: every clash the same subject (Games for two
