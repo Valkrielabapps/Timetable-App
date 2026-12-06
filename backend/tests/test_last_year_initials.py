@@ -97,3 +97,23 @@ def test_two_surnames_with_initials_are_never_joined_and_a_class_teachers_full_n
                             (0, 2): "Maths\nMrs. A. Kulkarni"})
     names = _teachers(_timetables_from([a, b]))
     assert {"K. Agarwal", "A. Kulkarni", "Rina Pillai", "T. Reddy"} == names
+
+
+def test_a_master_timetable_in_codes_is_read_with_its_key_sheets():
+    from app.services.timetable_reader import read_timetable
+    cycle = ["HIN/MS", "ACT/DB", "MAT/md", "ENG/RJ", "MAT/MD", "HIN/MS", "ENG/RJ", "MAT/MD"]
+    master = [["Taruvar International"], [],
+              ["CLASS", "MON"] + [""] * 5 + ["TUE"] + [""] * 5 + ["WED"] + [""] * 5,
+              [""] + [str(p) for p in range(1, 7)] * 3]
+    for i, sec in enumerate(["I-A", "I-B", "II-A", "II-B"]):
+        master.append([sec] + [cycle[(i + j) % len(cycle)] for j in range(18)])
+    teachers = [["Code", "Name", "Subject"], ["MS", "Mrs. Meera Sharma", "Hindi"],
+                ["MD", "Mr. Mohan Das", "Mathematics"], ["DB", "Mrs. Divya Banerjee", "Activity"],
+                ["RJ", "Mr. Rahul Jain", "English"]]
+    subjects = [["Code", "Subject"], ["HIN", "Hindi"], ["MAT", "Mathematics"], ["ACT", "Activity"], ["ENG", "English"]]
+    r = read_timetable([("MASTER", master), ("Teacher Codes", teachers), ("Subject Codes", subjects)], [])
+    got = {(s["label"], l["day"], l["period"]): (l["subject"], l["teachers"]) for s in r["sections"] for l in s["lessons"]}
+    assert got[("Class I A", 0, 1)] == ("Hindi", ["Meera Sharma"])
+    assert got[("Class I A", 0, 2)] == ("Activity", ["Divya Banerjee"])
+    assert got[("Class I A", 0, 3)] == ("Mathematics", ["Mohan Das"])
+    assert not r["blocks"]

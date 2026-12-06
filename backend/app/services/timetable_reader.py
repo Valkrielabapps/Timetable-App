@@ -550,6 +550,49 @@ def _cell_from_entries(entries: list[tuple[str, str]]) -> tuple[str, list[str]]:
 
 # --------------------------------------------------------------- the reading
 
+_TITLE_WORD = re.compile(r"^\s*(?:mrs?|ms|miss|dr|fr|sr|br)\.?\s+", re.I)
+
+
+def code_sheets(sheets: list[tuple[str, list[list[str]]]]) -> tuple[dict, dict]:
+    """The key to a timetable written in codes ("HIN/MS"), on sheets of
+    their own: teachers ("Code | Name | Subject": MS = Mrs. Meera Sharma, who
+    teaches Hindi) and subjects ("Code | Subject": HIN = Hindi).
+    ({CODE: {"name", "subject"}}, {CODE: subject})"""
+    teachers: dict[str, dict] = {}
+    subjects: dict[str, str] = {}
+    for _, rows in sheets:
+        head_at = next((i for i, r in enumerate(rows[:5])
+                        if r and str(r[0]).strip().lower() in ("code", "codes", "short form", "abbreviation")), None)
+        if head_at is None:
+            continue
+        head = [str(c).strip().lower() for c in rows[head_at]]
+        name_col = next((i for i, h in enumerate(head) if h in ("name", "teacher", "teacher name", "name of the teacher")), None)
+        subj_col = next((i for i, h in enumerate(head) if h.startswith("subject")), None)
+        for r in rows[head_at + 1:]:
+            code = str(r[0]).strip().upper() if r else ""
+            if not code or not re.fullmatch(r"[A-Z0-9.&]{1,8}", code):
+                continue
+            if name_col is not None and name_col < len(r) and str(r[name_col]).strip():
+                nm = _TITLE_WORD.sub("", str(r[name_col]).strip())
+                teachers[code] = {"name": re.sub(r"\s+", " ", nm),
+                                  "subject": str(r[subj_col]).strip() if subj_col is not None and subj_col < len(r) else ""}
+            elif subj_col is not None and subj_col < len(r) and str(r[subj_col]).strip():
+                subjects[code] = str(r[subj_col]).strip()
+    return teachers, subjects
+
+
+def _decode(v, teacher_codes: dict, subject_codes: dict):
+    """"HIN/MS" with a key to the codes: "Hindi" over "Meera Sharma"."""
+    if not isinstance(v, str) or not teacher_codes:
+        return v
+    m = re.fullmatch(r"\s*([A-Za-z0-9.&]+)\s*[/\-]\s*([A-Za-z0-9.]+)\s*", v)
+    if not m or m.group(2).upper() not in teacher_codes:
+        return v
+    s = m.group(1).upper()
+    # Written out the way a cell names its teacher on the next line.
+    return f"{subject_codes.get(s, m.group(1))}\n{teacher_codes[m.group(2).upper()]['name']}"
+
+
 def read_timetable(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] | None = None) -> dict | None:
     """Everything last year's timetable says (see the module docstring), or
     None if the file isn't a timetable:
@@ -589,6 +632,14 @@ def read_timetable(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] 
             staff.append({"name": name, "subjects": subs[:4]})
             listed.add(name.lower())
     grids = [g for g in grids if g not in schedules]
+    teacher_codes, subject_codes = code_sheets(sheets)
+    for code, p in teacher_codes.items():
+        if p["name"].lower() not in listed:
+            staff.append({"name": p["name"], "subjects": [p["subject"]] if p["subject"] else []})
+            listed.add(p["name"].lower())
+    if teacher_codes:
+        for g in grids:
+            g["cells"] = {k: _decode(v, teacher_codes, subject_codes) for k, v in g["cells"].items()}
     class_grids = [g for g in grids if not _is_teacher_grid(g)]
     teacher_grids = [g for g in grids if _is_teacher_grid(g)]
 

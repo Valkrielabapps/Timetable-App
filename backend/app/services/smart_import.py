@@ -1701,7 +1701,9 @@ def _read_cell(text: str) -> tuple[str, list[str]]:
         # A known subject, then a name wrapped over the lines: "English POOJA"
         # / "JOSEPH" is English by Pooja Joseph.
         whole = _subject_then_name(" ".join(lines))
-        if whole:
+        # Never a word of the last line taken into the subject: "Activity"
+        # over "Divya Banerjee" is Activity, by Divya Banerjee.
+        if whole and len(whole[0]) <= len(" ".join(lines[:-1])):
             return whole
     if len(lines) >= 2 and not re.search(r"[-–(]", raw) and _subjectish(lines[0]) and not _subjectish(lines[1]):
         return lines[0].strip(" ."), _people(" ".join(lines[1:]))
@@ -2088,7 +2090,18 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
 
     votes: dict[str, Counter] = {}
 
+    matched: dict[tuple, str | None] = {}
+
     def staff_match(k: str, code: str | None, use_votes: bool = False, raw: str = "") -> str | None:
+        # The same spelling in the same subject comes up hundreds of times
+        # (every lesson of a week): worked out once. The votes are all in
+        # before the first call that uses them.
+        key = (k, code, use_votes, raw)
+        if key not in matched:
+            matched[key] = staff_match_once(k, code, use_votes, raw)
+        return matched[key]
+
+    def staff_match_once(k: str, code: str | None, use_votes: bool = False, raw: str = "") -> str | None:
         if not people:
             return None
         want = _concept(code) if code else ""

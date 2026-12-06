@@ -88,9 +88,38 @@ export default function ClassPlanImport({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [givenFile])
 
+  // Saving was cut off on the way back: ask the server every few seconds
+  // whether this import went in. If it did, it's shown as done, so it isn't
+  // saved a second time.
+  async function waitForImport(startedAt) {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 3000))
+      let st = null
+      try {
+        st = await api.classPlanStatus?.(schoolId)
+      } catch {
+        continue
+      }
+      if (!st) continue
+      setStatus(st)
+      const imp = st.last_import
+      if (imp?.created_at && new Date(imp.created_at).getTime() >= startedAt - 60000) {
+        // What it made, from the import's own record (counts, not lists).
+        setResult({ ...(imp.summary || {}), import: imp })
+        setPreview(null)
+        setCutOff(false)
+        setError(null)
+        reportImport({ what: title, stage: 'saved', ok: true, notes: ['Finished after the reply was cut off'] })
+        await onDone?.({ import: imp })
+        return
+      }
+    }
+  }
+
   async function save(sent = answers) {
     setSaving(true)
     setError(null)
+    const startedAt = Date.now()
     try {
       const plan = removed.length ? { ...preview.plan, skip_teachers: removed } : preview.plan
       const res = await api.classPlanCommit(schoolId, plan, sent, file?.name)
@@ -105,11 +134,11 @@ export default function ClassPlanImport({
       // Cut off on the way back: the import may have finished. Asking for the
       // status shows "Imported ... Undo" if it did.
       setError(err.timedOut
-        ? 'The server took too long to reply. The import may still have finished: if “Imported …” appears below in a moment, it did; if not, press Fill in the plans again.'
+        ? 'The server is taking a while to reply. Checking whether the import finished… (if nothing changes in a minute, press Fill in the plans again).'
         : err.message)
       if (err.timedOut) {
         setCutOff(true)
-        loadStatus()
+        waitForImport(startedAt)
       }
       reportImport({ what: title, stage: 'saving', ok: false, error: err.message })
     } finally {
@@ -133,6 +162,7 @@ export default function ClassPlanImport({
   // The last import that can still be undone: the one just saved, or one
   // from earlier (the page was reloaded since).
   const lastImport = result?.import ?? status?.last_import ?? null
+  const count = (x) => (Array.isArray(x) ? x.length : Number(x) || 0)
 
   return (
     <section
@@ -225,11 +255,11 @@ export default function ClassPlanImport({
 
       {result && (
         <p className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-emerald-800" role="status">
-          Done: {result.sections.length > 0 && `${result.sections.length} new sections, `}
-          {result.requirements} subject plans
+          Done: {count(result.sections) > 0 && `${count(result.sections)} new sections, `}
+          {count(result.requirements)} subject plans
           {result.blocks > 0 && `, ${result.blocks} choice blocks`}
-          {result.subjects.length > 0 && `, ${result.subjects.length} new subjects`}
-          {result.teachers.length > 0 && `, ${result.teachers.length} new teachers`}
+          {count(result.subjects) > 0 && `, ${count(result.subjects)} new subjects`}
+          {count(result.teachers) > 0 && `, ${count(result.teachers)} new teachers`}
           {result.periods > 0 && `, and your week (${result.periods} periods)`}
           {result.fixed > 0 && `, ${result.fixed} fixed periods`}
           {result.rules > 0 && `, ${result.rules} rules keeping who teaches when (on the Constraints page)`}

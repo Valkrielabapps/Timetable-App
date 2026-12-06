@@ -230,19 +230,26 @@ describe('filling in every class from the allotment sheet', () => {
     off()
   })
 
-  it('when saving is cut off on the way back, says it may have finished and shows the import if it did', async () => {
+  it('when saving is cut off on the way back, checks whether it finished and shows it as done if it did', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     api.classPlanStatus.mockResolvedValueOnce(null)
     api.classPlanPreview.mockResolvedValue({ ...PREVIEW, questions: [], checks: [], skipped: [], new_subjects: [] })
     const cut = Object.assign(new Error('The server took too long to reply.'), { status: 502, timedOut: true })
     api.classPlanCommit.mockRejectedValue(cut)
     api.classPlanStatus.mockResolvedValue({ week: null, sections: 2, sections_with_plan: 2, teachers: 3, subjects: 3,
-      last_import: { id: 9, file_name: 'tt.pdf', created_at: '2026-12-05T09:00:00Z', undo_until: '2026-12-06T09:00:00Z', summary: {} } })
+      last_import: { id: 9, file_name: 'tt.pdf', created_at: new Date().toISOString(), undo_until: '2099-12-06T09:00:00Z', summary: {} } })
     render(<ClassPlanImport schoolId={1} file={new File(['x'], 'tt.pdf')} />)
     await screen.findByText(/We found plans for/)
     toTheEnd()
     fireEvent.click(screen.getByRole('button', { name: 'Fill in the plans' }))
-    expect(await screen.findByText(/may still have finished/)).toBeInTheDocument()
-    expect(await screen.findByText(/Imported “tt.pdf”/)).toBeInTheDocument()
+    expect(await screen.findByText(/Checking whether the import finished/)).toBeInTheDocument()
+    await vi.advanceTimersByTimeAsync(3100)
+    expect(await screen.findByText(/^Done:/)).toBeInTheDocument()
+    expect(screen.getByText(/Not what you expected\?/)).toBeInTheDocument()
+    // Shown as done: the error and the Fill in the plans button are gone.
+    expect(screen.queryByText(/Checking whether the import finished/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Fill in the plans' })).not.toBeInTheDocument()
+    vi.useRealTimers()
   })
 
   it('says why a file can’t be used', async () => {
