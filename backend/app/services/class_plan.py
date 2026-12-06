@@ -320,11 +320,14 @@ def _timetable_part(reading: dict, out_tables: list[dict], subject_names: list[s
     for x in same:
         questions.append({
             "id": f"same:{x['name']}",
-            "text": f"“{x['name']}” is down for two classes at once ({x['example']}). Is that "
-                    f"{len(x['people'])} different teachers with the same name?",
+            "text": f"“{x['name']}” is down for two classes at once"
+                    + (f" {x['clashes']} times" if (x.get("clashes") or 0) > 1 else "")
+                    + f" ({x['example']}"
+                    + ("; the same subject each time" if x.get("same_subject") else "")
+                    + f"). Is that {len(x['people'])} different teachers with the same name?",
             "options": [{"key": "split", "label": f"Yes: {', '.join(x['people'])} (rename them afterwards)"},
-                        {"key": "one", "label": "No, one teacher taking those classes together"}],
-            "suggested": "split",
+                        {"key": "one", "label": "No, one teacher (taking those classes together, or a slip in the file)"}],
+            "suggested": x.get("likely") or "split",
         })
     # The grade as the sections are made ("Grade 4"), not as the timetable
     # writes it ("IV"): the solver matches fixed periods to sections by it.
@@ -1186,6 +1189,23 @@ def _commit(db: Session, school_id: int, plan: dict, answers: dict) -> dict:
                 continue
             who_all = [teacher(who_for(p, it.get("raw") or "", table.get("label") or "")) for p in it.get("teachers", [])]
             subs = [str(x) for x in it.get("subjects", []) if str(x).strip()]
+            if len(subs) == 1 and len(sections) == 1:
+                # Two teachers in the room every period (BIO-ROS,BHAG all
+                # week): the first teaches, the second is the assistant, as
+                # the plan's assistant teacher - not "either of them".
+                pair = {tuple(l.get("teachers") or [])
+                        for l in ((plan.get("timetable") or {}).get("lessons") or {}).get(table.get("label") or "", [])
+                        if l.get("code") == it.get("raw") and not l.get("each")}
+                if len(pair) == 1 and len(next(iter(pair))) == 2:
+                    lead, helper = (teacher(who_for(p, it.get("raw") or "", table.get("label") or ""))
+                                    for p in next(iter(pair)))
+                    if isinstance(lead, Teacher) and isinstance(helper, Teacher) and lead.id != helper.id:
+                        sub = subject(subs[0])
+                        put(sections[0], sub, periods, [lead])
+                        req_index[(sections[0].id, sub.id)].assistant_teacher_id = helper.id
+                        if not helper.is_assistant_eligible:
+                            helper.is_assistant_eligible = True
+                        continue
             if len(subs) == 1:
                 sub = subject(subs[0])
                 for i, g in enumerate(sections):
@@ -1473,11 +1493,12 @@ def _commit_timetable_part(db, school_id, plan, part, answers, created, subject,
                         if mine:
                             entry_rows.append(dict(timetable_id=tt.id, class_group_id=g.id, subject_id=opt.subject_id,
                                                    teacher_id=mine[0], period_id=pid, elective_block_id=block.id,
-                                                   elective_option_id=opt.id))
+                                                   elective_option_id=opt.id, assistant_teacher_id=None))
                             continue
                         entry_rows.append(dict(timetable_id=tt.id, class_group_id=g.id, subject_id=opt.subject_id,
                                                teacher_id=opt.preferred_teacher_id, period_id=pid,
-                                               elective_block_id=block.id, elective_option_id=opt.id))
+                                               elective_block_id=block.id, elective_option_id=opt.id,
+                                               assistant_teacher_id=None))
                     placed += 1
                     continue
                 names = l.get("subjects") or []
@@ -1487,9 +1508,13 @@ def _commit_timetable_part(db, school_id, plan, part, answers, created, subject,
                 who = [teacher(who_for(t, l.get("code") or "", lab)) for t in l.get("teachers") or []]
                 if "class_teacher" in who and g.class_teacher_id:
                     who = [db.get(Teacher, g.class_teacher_id)]
-                t = next((w for w in who if isinstance(w, Teacher)), None)
+                real = [w for w in who if isinstance(w, Teacher)]
+                t = real[0] if real else None
+                # Two teachers in the room (BIO-ROS,BHAG): the second as the assistant.
+                helper = real[1] if len(names) == 1 and len(real) == 2 and real[1].id != real[0].id else None
                 entry_rows.append(dict(timetable_id=tt.id, class_group_id=g.id, subject_id=sub.id,
-                                       teacher_id=t.id if t else None, period_id=pid))
+                                       teacher_id=t.id if t else None, period_id=pid,
+                                       assistant_teacher_id=helper.id if helper else None))
                 placed += 1
         db.flush()
         if entry_rows:

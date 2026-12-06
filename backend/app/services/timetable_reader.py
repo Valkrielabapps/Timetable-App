@@ -658,6 +658,10 @@ def read_timetable(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] 
     return out
 
 
+_TOGETHER_KINDS = {"pe", "yoga", "dance", "music", "library", "lang2", "lang3", "tamil", "hindi", "sanskrit",
+                   "french", "telugu", "kannada", "malayalam", "urdu", "german", "arabic", "assembly", "supw"}
+
+
 def same_names(sections: list[dict], blocks: list[dict], staff: list[dict] | None = None) -> list[dict]:
     """One name that may be two people ("Mythili" for Mythili Nair and
     Mythili Rajan): the name is down for two classes at once. Their lessons
@@ -720,7 +724,24 @@ def same_names(sections: list[dict], blocks: list[dict], staff: list[dict] | Non
             labels[c] = label
         example = next(((t, d, p, sorted(labs)) for (t, d, p), labs in sorted(at.items(), key=lambda x: (x[0][1], x[0][2]))
                         if t == name and len(labs) > 1), None)
+        # How likely two people: every clash the same subject (Games for two
+        # classes on the field together) or only one or two clashes in a
+        # full week (a slip in the file) is one teacher; many clashes across
+        # different subjects (Maths in II B, Chemistry in X A) is two.
+        clash_slots = [(d, p) for (t, d, p), labs in at.items() if t == name and len(labs) > 1]
+        subjects_at = defaultdict(set)
+        for s in sections:
+            for l in s["lessons"]:
+                if name in (l.get("teachers") or []) and (l["day"], l["period"]) in clash_slots:
+                    subjects_at[(l["day"], l["period"])].add(_concept(l["subject"]))
+        same_subject = all(len(v) == 1 for v in subjects_at.values())
+        # Subjects one teacher often takes for two classes at once: Games on
+        # the field, a language group, the library, music.
+        together_kind = same_subject and all(
+            next(iter(v)) in _TOGETHER_KINDS for v in subjects_at.values())
         notes.append({"name": name, "people": [labels[c] for c in people],
+                      "clashes": len(clash_slots), "same_subject": same_subject,
+                      "likely": "one" if len(clash_slots) <= 2 or together_kind else "split",
                       "who": {f"{u[0]}|{u[1]}": labels[c] for u, c in colour.items()},
                       "example": f"{' and '.join(example[3][:3])} on {_DAY_NAMES[example[1]]}, period {example[2]}"
                       if example else ""})
