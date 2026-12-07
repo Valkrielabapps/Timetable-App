@@ -384,6 +384,51 @@ def test_a_pdf_or_photo_is_written_out_by_the_ai_then_read_the_same_way(client, 
     assert [g["sheet"] for g in find_grids(read_sheets("x.jpg", b"%PDF-1.4 pretend"))] == ["page 1", "page 1"]
 
 
+def master_page(days, n):
+    """A page of Vatsalya Bharati's master sheet: every class a row, three
+    days across, four periods under each, "ACT" over "SS" in the cells."""
+    head1, head2 = ["CLASS"], [""]
+    for d in days:
+        head1 += [d.upper(), "", "", ""]
+        head2 += ["1", "2", "3", "4"]
+    rows = [["VATSALYA BHARATI VIDYALAYA"], [f"GENERAL TIME TABLE  Page {n} of 2"], head1, head2]
+    rows += [["I-A"] + ["ACT\nSS", "GK\nPK", "EVS\nAM2", "ART\nSN"] * 3,
+             ["I-B"] + ["MUS\nJG", "ENG\nUK", "ACT\nSS", "EVS\nAM2"] * 3]
+    return f"page {n}", rows
+
+
+def test_a_master_sheet_over_two_pages_of_days_is_one_week():
+    """Monday to Wednesday on page 1, Thursday to Saturday on page 2: each
+    class gets all six days, not just the first page's."""
+    r = read_timetable(read_sheets("m.xlsx", xlsx(master_page(DAYS[:3], 1), master_page(["Thursday", "Friday", "Saturday"], 2)),
+                                   "timetable"))
+    assert [(s["label"], len(s["lessons"])) for s in r["sections"]] == [("Class I A", 24), ("Class I B", 24)]
+    assert {s: n for s, n, _ in r["tables"][0]["items"]} == {"ACT": "6", "GK": "6", "EVS": "6", "ART": "6"}
+
+
+def test_a_scan_of_several_pages_is_read_a_page_at_a_time(monkeypatch):
+    """A scanned master sheet over two pages: each page sent to the AI on its
+    own (both in one go came back cut short), then read as one file."""
+    import pypdfium2 as pdfium
+
+    doc = pdfium.PdfDocument.new()
+    doc.new_page(600, 400)
+    doc.new_page(700, 400)
+    buf = io.BytesIO()
+    doc.save(buf)
+    pages = {600: master_page(DAYS[:3], 1), 700: master_page(["Thursday", "Friday", "Saturday"], 2)}
+
+    def fake(self, content, media_type):
+        width = round(pdfium.PdfDocument(content)[0].get_width())
+        title, rows = pages[width]
+        return [{"title": "", "lines_above": [], "rows": [[str(c) for c in r] for r in rows]}]
+
+    monkeypatch.setattr(smart_import.LiveAI, "transcribe", fake)
+    smart_import._TRANSCRIBED.clear()
+    r = read_timetable(read_sheets("scan.pdf", buf.getvalue(), "timetable"))
+    assert [(s["label"], len(s["lessons"])) for s in r["sections"]] == [("Class I A", 24), ("Class I B", 24)]
+
+
 def test_without_the_ai_a_pdf_says_so(client, monkeypatch):
     sid, h = _school(client)
     monkeypatch.setattr(smart_import.LiveAI, "transcribe", lambda self, c, m: None)

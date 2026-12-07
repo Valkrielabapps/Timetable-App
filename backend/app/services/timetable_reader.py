@@ -811,8 +811,13 @@ def read_timetable(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] 
         # periods 5 to 9 on page 2): no section of its own, or the same one
         # again, and its periods carry on from where the last grid stopped.
         prev = by_section.get(sec) if sec else (blocks[-1] if blocks else None)
-        if prev is not None and cells and min(n for _, n in cells) > max((n for _, n in prev["cells"]), default=0) \
-                and set(g["days"]) <= prev["days"] | set(g["days"]):
+        # Or the rest of the week on the next page, the same periods for other
+        # days (a master sheet printed Monday-Wednesday, then Thursday-Saturday):
+        # the same section, days it didn't have yet.
+        more_days = bool(sec) and prev is not None and cells and not (set(g["days"]) & prev["days"])
+        if prev is not None and cells and (more_days or (
+                min(n for _, n in cells) > max((n for _, n in prev["cells"]), default=0)
+                and set(g["days"]) <= prev["days"] | set(g["days"]))):
             prev["cells"].update(cells)
             prev["days"] |= set(g["days"])
             prev["bells"] = {**g["bells"], **prev["bells"]}

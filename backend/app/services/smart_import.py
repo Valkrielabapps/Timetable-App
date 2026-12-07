@@ -337,6 +337,27 @@ def pdf_tables(content: bytes) -> list[tuple[str, list[list[str]]]] | None:
     return sheets if any_text and sheets else None
 
 
+def _pdf_pages(content: bytes) -> list[bytes]:
+    """Each page of a PDF as a PDF of its own, or [] if it can't be split
+    (no PDF library, or not a PDF it can open)."""
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:
+        return []
+    try:
+        doc = pdfium.PdfDocument(content)
+        out = []
+        for i in range(len(doc)):
+            one = pdfium.PdfDocument.new()
+            one.import_pages(doc, [i])
+            buf = io.BytesIO()
+            one.save(buf)
+            out.append(buf.getvalue())
+        return out
+    except Exception:  # noqa: BLE001 - read whole, as before
+        return []
+
+
 def needs_ai_reading(filename: str) -> bool:
     """A PDF or a photo: only the AI can read it."""
     return any((filename or "").lower().endswith(ext) for ext in _MEDIA)
@@ -366,7 +387,25 @@ def transcribe(filename: str, content: bytes, ai=None) -> list[tuple[str, list[l
         if pages > _AI_PAGES:
             raise ValueError(f"That PDF is {pages} pages of scanned images, too long to read from pictures. "
                              f"Upload up to {_AI_PAGES} pages at a time, or the Excel or Word file if you have it.")
-    out = (ai or LiveAI()).transcribe(content, _MEDIA[ext])
+    engine = ai or LiveAI()
+    # A scan of several pages: each page read on its own, side by side. A
+    # master sheet's page (forty classes by twenty-four periods, Vatsalya
+    # Bharati) is a few thousand cells - two of them in one go is more than
+    # one reading can write out, and it came back cut short.
+    parts = _pdf_pages(content) if ext == ".pdf" else []
+    if len(parts) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=min(4, len(parts))) as pool:
+            results = list(pool.map(lambda b: engine.transcribe(b, _MEDIA[ext]), parts))
+        if any(x == "too_long" for x in results):
+            out = "too_long"
+        elif any(not isinstance(x, list) for x in results):
+            out = None
+        else:
+            out = [{**t, "title": t.get("title") or f"page {n}"} for n, x in enumerate(results, start=1) for t in x]
+    else:
+        out = engine.transcribe(content, _MEDIA[ext])
     if out == "too_long":
         raise ValueError("That file has more in it than can be read from a picture in one go. Upload it a few "
                          "pages at a time, or the Excel or Word file if you have it.")
@@ -644,15 +683,19 @@ class LiveAI:
             "with two lines (a subject over a teacher): both, separated by a newline. Under lines_above, put "
             "the lines of text printed just above that table (its title, the class, the class teacher, a key "
             "such as \"(VI L1- TAM/HIN)\"), in order. Several tables on a page are separate tables. If the "
-            "photo is tilted or a word is hard to read, write what is most likely printed."
+            "photo is tilted or a word is hard to read, write what is most likely printed. Write out every "
+            "row and every cell, however many there are: never shorten, summarise, skip rows or write \"...\"."
         )
         try:
             client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-            response = client.messages.create(
-                model=settings.llm_model, max_tokens=16000, tools=[tool],
+            # Streamed: a dense page (a master sheet) writes out more than a
+            # plain request may wait for.
+            with client.messages.stream(
+                model=settings.llm_model, max_tokens=32000, tools=[tool],
                 tool_choice={"type": "tool", "name": tool["name"]},
                 messages=[{"role": "user", "content": [block, {"type": "text", "text": prompt}]}],
-            )
+            ) as stream:
+                response = stream.get_final_message()
             if getattr(response, "stop_reason", None) == "max_tokens":
                 logger.warning("smart import transcription ran out of room (%s)", media_type)
                 return "too_long"
