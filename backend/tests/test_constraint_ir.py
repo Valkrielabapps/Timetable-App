@@ -211,9 +211,10 @@ def test_a_filter_the_scope_did_not_consume_still_appears():
         strength="preference",
     )
     assert "Grade 12" in sentence
+    # The day said once, where it belongs: "on any day when ..., ... that day".
     assert sentence == (
-        "Where it can be arranged, wherever Priya has at least 1 Grade 12 period "
-        "on any day, Priya has at most 5 periods."
+        "Where it can be arranged, on any day when Priya has at least 1 Grade 12 "
+        "period, Priya has at most 5 periods that day."
     )
 
 
@@ -239,7 +240,7 @@ def test_a_required_block_and_a_capped_run_do_not_read_alike():
                      selector={"subjects": ["Chemistry"]}, block_size=2)
     capped = _english(form="run", scope=["class_group"],
                       selector={"subjects": ["Chemistry"]}, max_consecutive=2)
-    assert "blocks of 2 consecutive periods" in block
+    assert "always come in blocks of 2 back to back, never one on its own" in block
     assert "no more than 2" in capped
     assert block != capped
 
@@ -349,3 +350,43 @@ def test_a_ban_on_most_of_the_day_reads_as_what_it_allows():
     few = rule_from_dict({"form": "count", "scope": [], "relation": "==", "value": 0,
                           "selector": {"teachers": ["Sabina"], "days": [2, 4]}})
     assert render(few, week) == "Sabina has no lessons on Wednesday or Friday."
+
+
+# ---------------------------------------------------------------------------
+# Summaries an admin can check at a glance - every one still complete.
+# ---------------------------------------------------------------------------
+
+
+def test_a_day_off_for_everyone_is_not_said_backwards():
+    """It rendered as "No teacher has periods on at least one day" - the
+    opposite of "every teacher gets at least one day off"."""
+    sentence = _english(form="count", scope=["teacher", "day"], exists_over=["day"], selector={},
+                        relation="<=", value=0)
+    assert sentence == "Every teacher has at least one day with no periods."
+
+
+def test_a_light_day_names_the_days_it_can_be():
+    sentence = _english(form="count", scope=["teacher", "day"], exists_over=["day"],
+                        selector={"days": [0, 1, 2, 3, 4]}, relation="<=", value=4, strength="preference")
+    assert sentence == ("Where it can be arranged, every teacher has at least one day (Monday, Tuesday, "
+                        "Wednesday, Thursday or Friday) with at most 4 periods.")
+
+
+def test_each_subject_is_said_as_each_subject():
+    assert _english(form="count", scope=["class_group", "subject", "day"], selector={}, relation="<=",
+                    value=1) == "Every class has at most 1 period of each subject on any day."
+    assert _english(form="run", scope=["class_group", "subject"], selector={}, max_consecutive=2) == \
+        "For every class, no subject runs more than 2 periods back to back on any day."
+
+
+def test_no_free_periods_is_said_plainly():
+    assert _english(form="count", scope=["class_group", "period"], selector={}, relation=">=", value=1) == \
+        "Every class has a lesson in every period (no free periods)."
+
+
+def test_a_per_day_count_over_some_periods_keeps_its_day():
+    """"Every teacher at least one free period before lunch" is per day; with
+    the periods named the day used to drop out and it read as a weekly total."""
+    assert _english(form="count", scope=["teacher", "day"], selector={"period_orders": [1, 2, 3, 4, 5]},
+                    relation="<=", value=4) == \
+        "Every teacher has at most 4 periods in periods 1, 2, 3, 4 or 5 on any day."

@@ -99,9 +99,19 @@ class ConstraintParseResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class RuleClarification(BaseModel):
+    """The admin's answer to the one question asked about a sentence - a
+    choice they clicked or a few words they typed. Read together with the
+    sentence, so the rule is never retyped to give one missing detail."""
+
+    question: str = Field(max_length=500)
+    answer: str = Field(min_length=1, max_length=500)
+
+
 class ConstraintInterpretRequest(BaseModel):
     school_id: int
     text: str = Field(max_length=2000)
+    clarification: RuleClarification | None = None
 
 
 class ConstraintInterpretResponse(BaseModel):
@@ -132,10 +142,21 @@ class ConstraintInterpretResponse(BaseModel):
     # with the sentence shown afterwards and an undo, rather than asked about.
     confident: bool = False
     # --- when not understood ---
+    # several | ambiguous | too_vague | unknown_reference | not_a_rule |
+    # contradictory | not_supported | parser_failed (services/rule_questions.py)
     reason: str | None = None
     explanation: str | None = None
+    # At most one, and only when the answer changes the rule.
     question: str | None = None
+    # Choices the admin can click, each a complete answer to the question
+    # (for "several", the separate rules found).
     readings: list[str] = []
+    # Names the admin typed that match nothing, with the school's names they
+    # most likely mean - only where the school's data supports one. Filled
+    # for unknown names whether or not the rest of the rule was understood.
+    suggestions: dict[str, list[str]] = {}
+    # Whether a typed answer to `question` is worth offering.
+    can_answer: bool = False
 
 
 class ConstraintConfirmRequest(BaseModel):

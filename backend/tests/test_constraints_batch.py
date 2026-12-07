@@ -115,13 +115,15 @@ def test_batch_reads_each_line_with_the_rule_parser(client):
 
 
 def test_a_line_the_rule_parser_cannot_read_falls_back(client):
+    """No reading at all for a line (the AI unavailable for it, twice): the
+    older parser, so nothing a batch used to manage is lost."""
     _, headers = signup(client)
     school = create_school(client, headers)
     teacher = _create_teacher(client, headers, school["id"], "Mrs. Sharma")
     fake = ParsedConstraint(type="workload_limit", description="Mrs. Sharma: 12 periods/week",
                             teacher_name="Mrs. Sharma", max_periods_per_week=12)
-    with patch.object(settings, "anthropic_api_key", "fake-key"):
-        with patch("app.routers.constraints.parse_rule_llm", return_value=_unclear()), \
+    with patch.object(settings, "anthropic_api_key", "fake-key"), patch("app.routers.constraints.time.sleep"):
+        with patch("app.routers.constraints.parse_rule_llm", return_value=None), \
              patch("app.routers.constraints.parse_constraint_llm", return_value=fake):
             r = client.post("/api/constraints/batch", headers=headers,
                             json={"school_id": school["id"], "text": "Mrs. Sharma teaches at most 12 periods a week"})
@@ -186,8 +188,8 @@ def test_batch_flags_conflicts_between_two_rules_in_the_same_paste(client):
         ),
     ]
     by_line = {"Math must be first period.": fake_parsed[0], "Math must be last period.": fake_parsed[1]}
-    with patch.object(settings, "anthropic_api_key", "fake-key"):
-        with patch("app.routers.constraints.parse_rule_llm", return_value=_unclear()), \
+    with patch.object(settings, "anthropic_api_key", "fake-key"), patch("app.routers.constraints.time.sleep"):
+        with patch("app.routers.constraints.parse_rule_llm", return_value=None), \
              patch("app.routers.constraints.parse_constraint_llm", side_effect=lambda text, *a, **k: by_line[text]):
             r = client.post(
                 "/api/constraints/batch",
@@ -253,3 +255,42 @@ def test_a_failed_call_is_retried(client):
                             json={"school_id": school["id"], "text": "No teacher more than 6 periods a day"})
     assert parse.call_count == 2
     assert [c["constraint"]["type"] for c in r.json()["created"]] == ["ir"]
+
+
+def test_a_line_with_two_readings_is_never_guessed_by_the_older_parser(client):
+    """The rule parser said the line could mean two different rules. The older
+    parser's confident-looking type for it would be a guess saved unseen, so
+    the line comes back to be added on its own, where the choice is offered."""
+    _, headers = signup(client)
+    school = create_school(client, headers)
+    _create_teacher(client, headers, school["id"], "Mrs. Sharma")
+    guess = ParsedConstraint(type="workload_limit", description="Mrs. Sharma: 12 periods/week",
+                             teacher_name="Mrs. Sharma", max_periods_per_week=12)
+    with patch.object(settings, "anthropic_api_key", "fake-key"):
+        with patch("app.routers.constraints.parse_rule_llm", return_value=_unclear()), \
+             patch("app.routers.constraints.parse_constraint_llm", return_value=guess):
+            r = client.post("/api/constraints/batch", headers=headers,
+                            json={"school_id": school["id"], "text": "Mrs. Sharma 12 periods"})
+    assert r.status_code == 201, r.text
+    assert r.json()["created"] == [] and len(r.json()["unread"]) == 1
+    assert client.get(f"/api/constraints?school_id={school['id']}", headers=headers).json() == []
+
+
+def test_a_reading_resting_on_a_guessed_name_is_handed_back_not_saved(client):
+    """The same safeguard as a rule typed on its own: "rao" read as Mrs. Rao
+    is shown before it is saved, never saved unseen in a paste."""
+    from app.services.constraint_ir import rule_from_dict
+    from app.services.constraint_ir_english import render
+    from app.services.llm_ir_parser import IRParse
+    _, headers = signup(client)
+    school = create_school(client, headers)
+    _create_teacher(client, headers, school["id"], "Mrs. Kavitha Rao")
+    rule = rule_from_dict({"form": "count", "scope": ["teacher", "day"], "selector": {"teachers": ["Mrs. Kavitha Rao"]},
+                           "relation": "<=", "value": 5})
+    with patch.object(settings, "anthropic_api_key", "fake-key"):
+        with patch("app.routers.constraints.parse_rule_llm", return_value=IRParse(rule=rule, sentence=render(rule), adjusted=True)):
+            r = client.post("/api/constraints/batch", headers=headers,
+                            json={"school_id": school["id"], "text": "kavitha max 5 a day"})
+    assert r.status_code == 201, r.text
+    (line,) = r.json()["unread"]
+    assert "We read it as" in line["reason"] and "Mrs. Kavitha Rao has at most 5 periods" in line["reason"]

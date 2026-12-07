@@ -487,3 +487,84 @@ def test_one_bad_rule_does_not_stop_the_others_being_applied():
     assert "Verma" in problems[0]
     assert "Verma is off on Mondays" in problems[0]
     b.assert_impossible((100, 2, 10, 1, 1))  # the good rule still applied
+
+
+# ---------------------------------------------------------------------------
+# Conditionals with any consequence. These were accepted, shown as applied,
+# and did nothing at all unless the consequence was a plain count.
+# ---------------------------------------------------------------------------
+
+
+def _art_day_then(then):
+    return {"form": "conditional", "scope": ["class_group", "day"],
+            "when": {"form": "count", "scope": ["class_group", "day"],
+                     "selector": {"subjects": ["Art"]}, "relation": ">=", "value": 1},
+            "then": then}
+
+
+def test_a_conditional_run_bites_where_its_condition_holds():
+    """"On days 8A has Art, no two Maths periods back to back"."""
+    rule = _art_day_then({"form": "run", "scope": ["class_group"], "selector": {"subjects": ["Maths"]},
+                          "max_consecutive": 1})
+    b = Board(subject_ids=(1, 3))
+    b.add(rule)
+    b.assert_impossible((100, 3, 10, 0, 4), (100, 1, 10, 0, 1), (100, 1, 10, 0, 2))
+    b2 = Board(subject_ids=(1, 3))
+    b2.add(rule)
+    for order in ORDERS:
+        b2.model.Add(b2.by_key[(100, 3, 10, 0, order)].var == 0)  # no Art on Monday
+    b2.assert_possible((100, 1, 10, 0, 1), (100, 1, 10, 0, 2))
+
+
+def test_a_conditional_adjacency_bites_where_its_condition_holds():
+    rule = _art_day_then({"form": "adjacency", "scope": ["class_group"], "first": {"subjects": ["PE"]},
+                          "second": {"subjects": ["Maths"]}, "directional": True, "min_gap": 1})
+    b = Board(subject_ids=(1, 2, 3))
+    b.add(rule)
+    b.assert_impossible((100, 3, 10, 0, 4), (100, 2, 10, 0, 1), (100, 1, 10, 0, 2))
+
+
+def test_a_conditional_counts_different_subjects_when_asked():
+    """The consequence's "different subjects" is a count of kinds, not of periods."""
+    rule = _art_day_then({"form": "count", "scope": ["class_group", "day"], "relation": "<=", "value": 2,
+                          "distinct": "subject"})
+    b = Board(subject_ids=(1, 2, 3))
+    b.add(rule)
+    b.assert_possible((100, 3, 10, 0, 1), (100, 1, 10, 0, 2), (100, 1, 10, 0, 3))   # Art + Maths: 2 kinds
+    b2 = Board(subject_ids=(1, 2, 3))
+    b2.add(rule)
+    b2.assert_impossible((100, 3, 10, 0, 1), (100, 1, 10, 0, 2), (100, 2, 10, 0, 3))  # 3 kinds
+
+
+def test_a_condition_that_holds_with_nothing_scheduled_applies():
+    """"On days with at most 0 Art, at most 1 Maths": a day with no Art at all."""
+    rule = {"form": "conditional", "scope": ["class_group", "day"],
+            "when": {"form": "count", "scope": ["class_group", "day"], "selector": {"subjects": ["Art"]},
+                     "relation": "<=", "value": 0},
+            "then": {"form": "count", "scope": ["class_group", "day"], "selector": {"subjects": ["Maths"]},
+                     "relation": "<=", "value": 1}}
+    b = Board(subject_ids=(1,))
+    b.add(rule)
+    b.assert_impossible((100, 1, 10, 0, 1), (100, 1, 10, 0, 2))
+
+
+def test_a_conditional_with_an_exact_condition_is_reified_both_ways():
+    """"On days with exactly 1 Art period, at most 1 Maths" - when there is
+    exactly one Art, the consequence must bite."""
+    rule = {"form": "conditional", "scope": ["class_group", "day"],
+            "when": {"form": "count", "scope": ["class_group", "day"], "selector": {"subjects": ["Art"]},
+                     "relation": "==", "value": 1},
+            "then": {"form": "count", "scope": ["class_group", "day"], "selector": {"subjects": ["Maths"]},
+                     "relation": "<=", "value": 1}}
+    b = Board(subject_ids=(1, 3))
+    b.add(rule)
+    assert b._solve_exactly([(100, 3, 10, 0, 1), (100, 1, 10, 0, 2), (100, 1, 10, 0, 3)]) == cp_model.INFEASIBLE
+
+
+def test_a_condition_cannot_use_exists_over():
+    from app.services.constraint_ir import IRError
+    with pytest.raises(IRError):
+        rule_from_dict({"form": "conditional", "scope": ["teacher", "day"],
+                        "when": {"form": "count", "scope": ["teacher", "day"], "exists_over": ["day"],
+                                 "relation": ">=", "value": 1},
+                        "then": {"form": "count", "scope": ["teacher", "day"], "relation": "<=", "value": 5}})

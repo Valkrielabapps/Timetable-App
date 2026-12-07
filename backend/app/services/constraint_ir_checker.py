@@ -400,6 +400,11 @@ def _check_balance(placements, form: Balance, index) -> list[tuple[list[int], st
     if not members:
         return []
     all_buckets = {tuple(_SCOPE_KEY[d](p) for d in form.across) for p in members}
+    if tuple(form.across) == ("day",):
+        # A school day with none of these lessons is the emptiest day there
+        # is - "spread through the week" is broken by three on Monday and none
+        # on Tuesday. The solver (constraint_ir_compiler._balance) counts it.
+        all_buckets |= {(d,) for d in index.orders_by_day if "days" not in resolved or d in resolved["days"]}
     if len(all_buckets) < 2:
         return []
     found = []
@@ -419,9 +424,11 @@ def _check_balance(placements, form: Balance, index) -> list[tuple[list[int], st
 
 def _check_conditional(placements, form: Conditional, index) -> list[tuple[list[int], str]]:
     when_resolved = _resolve(form.when.selector, index)
-    members = [p for p in placements if _matches(p, when_resolved, ignore_time=True)]
+    # Every group, not only those holding the condition's lessons: "at most 2
+    # Art periods that day" holds on a day with no Art at all. The solver
+    # (constraint_ir_compiler._conditional) applies it the same way.
     found = []
-    for key, group in _group(members, form.scope).items():
+    for key, group in _group(placements, form.scope).items():
         actual, _ = _count_in(group, when_resolved, form.when,
                               _side(form.when.scope, form.when.selector))
         if not _holds(actual, form.when.relation, form.when.value):

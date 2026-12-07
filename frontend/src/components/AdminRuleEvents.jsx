@@ -17,6 +17,7 @@ export const KIND_LABELS = {
   quick_delete: 'Deleted soon after',
   interpreted: 'Read',
   confirmed: 'Confirmed',
+  auto_answered: 'Question answered for them',
 }
 
 export const TRIAGE = [

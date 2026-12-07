@@ -170,7 +170,7 @@ describe('ConstraintInterpretation, when the parser declined', () => {
         saving={false} onConfirm={vi.fn()} onReword={vi.fn()} onCancel={vi.fn()} onAddAll={onAddAll}
       />,
     )
-    expect(screen.getByText('That’s more than one rule')).toBeInTheDocument()
+    expect(screen.getByText('Your message has more than one rule')).toBeInTheDocument()
     expect(screen.getByText("Priya can't take more than 4 periods a day")).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Add all 2' }))
     expect(onAddAll).toHaveBeenCalled()
@@ -188,6 +188,90 @@ describe('ConstraintInterpretation, when the parser declined', () => {
         saving={false} onConfirm={vi.fn()} onReword={vi.fn()} onCancel={vi.fn()}
       />,
     )
-    expect(screen.getByText(/We can't handle this kind of rule yet/)).toBeInTheDocument()
+    expect(screen.getByText(/Rivelle can't apply this kind of rule yet/)).toBeInTheDocument()
+    // Said plainly that nothing happened, and nothing asked: no answer could make it work.
+    expect(screen.getByText(/Nothing was saved, and your timetable will not change/)).toBeInTheDocument()
+    expect(screen.queryByTestId('rule-answer')).not.toBeInTheDocument()
+  })
+})
+
+
+describe('ConstraintInterpretation, answering the one question', () => {
+  const AMBIGUOUS = {
+    understood: false, reason: 'ambiguous',
+    explanation: 'This names periods 1 and 2, but not whether PE should be kept to them or kept out of them.',
+    question: 'Should PE be only in periods 1 and 2, or never in periods 1 and 2?',
+    readings: ['PE only in periods 1 and 2', 'PE never in periods 1 and 2'],
+    can_answer: true,
+  }
+
+  it('answers with a click on a reading, without retyping the rule', () => {
+    const onAnswer = vi.fn()
+    render(
+      <ConstraintInterpretation typed="PE periods 1 and 2" interpretation={AMBIGUOUS} saving={false}
+        onConfirm={vi.fn()} onReword={vi.fn()} onCancel={vi.fn()} onAnswer={onAnswer} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'PE never in periods 1 and 2' }))
+    expect(onAnswer).toHaveBeenCalledWith(AMBIGUOUS.question, 'PE never in periods 1 and 2')
+  })
+
+  it('takes a typed answer to a question with no choices', () => {
+    const onAnswer = vi.fn()
+    render(
+      <ConstraintInterpretation typed="Core subjects in the first four periods"
+        interpretation={{ understood: false, reason: 'too_vague', explanation: '“Core subjects” could mean different subjects.',
+          question: 'Which subjects count as core subjects?', readings: [], can_answer: true }}
+        saving={false} onConfirm={vi.fn()} onReword={vi.fn()} onCancel={vi.fn()} onAnswer={onAnswer} />,
+    )
+    fireEvent.change(screen.getByTestId('rule-answer'), { target: { value: 'Maths, Science and English' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Answer' }))
+    expect(onAnswer).toHaveBeenCalledWith('Which subjects count as core subjects?', 'Maths, Science and English')
+  })
+
+  it('offers the school\'s likely match for a name it does not know', () => {
+    const onAnswer = vi.fn()
+    render(
+      <ConstraintInterpretation typed="Shrama is off on Monday"
+        interpretation={{ understood: false, reason: 'unknown_reference',
+          explanation: '“Shrama” isn\'t a teacher, subject or class in your school\'s data.',
+          question: 'Did you mean Priya Sharma?', readings: [], unknown_names: ['Shrama'],
+          suggestions: { Shrama: ['Priya Sharma'] }, can_answer: true }}
+        saving={false} onConfirm={vi.fn()} onReword={vi.fn()} onCancel={vi.fn()} onAnswer={onAnswer} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, Priya Sharma' }))
+    expect(onAnswer).toHaveBeenCalledWith('Did you mean Priya Sharma?', 'By “Shrama” I mean Priya Sharma.')
+  })
+
+  it('offers the likely match when a reading names someone unknown', () => {
+    const onAnswer = vi.fn()
+    render(
+      <ConstraintInterpretation typed="Priya is off on Monday"
+        interpretation={{ ...UNDERSTOOD, sentence: 'Priya has no lessons on Monday.', unknown_names: ['Priya'],
+          suggestions: { Priya: ['Priya Sharma'] } }}
+        saving={false} onConfirm={vi.fn()} onReword={vi.fn()} onCancel={vi.fn()} onAnswer={onAnswer} />,
+    )
+    expect(screen.getByRole('button', { name: /that's right/i })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Priya Sharma' }))
+    expect(onAnswer).toHaveBeenCalledWith('Who is “Priya”?', 'By “Priya” I mean Priya Sharma.')
+  })
+
+  it('shows the answer given alongside what was typed', () => {
+    render(
+      <ConstraintInterpretation typed="PE periods 1 and 2" answered="PE never in periods 1 and 2"
+        interpretation={{ ...UNDERSTOOD, sentence: 'No PE in period 1 or 2.' }} saving={false}
+        onConfirm={vi.fn()} onReword={vi.fn()} onCancel={vi.fn()} />,
+    )
+    expect(screen.getByText('Your answer: PE never in periods 1 and 2')).toBeInTheDocument()
+  })
+
+  it('says our own failure is ours, with nothing to answer', () => {
+    render(
+      <ConstraintInterpretation typed="x"
+        interpretation={{ understood: false, reason: 'parser_failed',
+          explanation: 'Something went wrong on our side while reading this rule. Nothing was saved.', readings: [] }}
+        saving={false} onConfirm={vi.fn()} onReword={vi.fn()} onCancel={vi.fn()} onAnswer={vi.fn()} />,
+    )
+    expect(screen.getByText('Something went wrong on our side')).toBeInTheDocument()
+    expect(screen.queryByTestId('rule-answer')).not.toBeInTheDocument()
   })
 })

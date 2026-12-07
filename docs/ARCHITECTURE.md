@@ -270,6 +270,13 @@ existed.
 
 ## Constraint parsing: LLM first, regex fallback
 
+> Rules typed one at a time now go through `POST /api/constraints/interpret`
+> and the general rule model (`app/services/constraint_ir.py`). What it can
+> apply, when it asks the admin a question, and how both are measured is in
+> [`docs/RULE_COVERAGE.md`](RULE_COVERAGE.md). The section below describes the
+> older nine-type path, still used for pasted lists when the AI gives no
+> reading and for plans without AI.
+
 `POST /api/constraints/parse` (`app/routers/constraints.py`) tries Claude
 first (`app/services/llm_constraint_parser.py`) and falls back to a regex
 parser (`app/services/constraint_parser.py`) if no `ANTHROPIC_API_KEY` is

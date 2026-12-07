@@ -392,20 +392,45 @@ _UNCLEAR_TOOL = {
             "explanation": {
                 "type": "string",
                 "description": (
-                    "One or two sentences to the admin saying what is unclear, in "
-                    "their words rather than ours - no mention of forms, scopes "
-                    "or selectors."
+                    "One or two short sentences to the admin, in simple everyday "
+                    "English (many admins read English as a second language). Name "
+                    "the actual teachers, subjects, classes, days and periods. Say "
+                    "why it matters for the timetable. Never use words like form, "
+                    "scope, selector, relation, constraint, field, IR, or any "
+                    "field name such as block_size."
                 ),
             },
             "question": {
                 "type": ["string", "null"],
-                "description": "The single question that would resolve it, if one would.",
+                "description": (
+                    "Only for ambiguous, too_vague or unknown_reference: the ONE "
+                    "short question whose answer changes what the timetable does, "
+                    "naming the school's real teachers/subjects/classes. Ask only "
+                    "for the missing piece - never ask the admin to repeat the "
+                    "rule. Null for not_supported, not_a_rule and contradictory: "
+                    "no answer could make those rules work, so don't ask. Never "
+                    "ask which classes or teachers a rule applies to when none is "
+                    "named (it means all of them), and never ask whether it is a "
+                    "firm rule or a preference (it is firm unless the sentence "
+                    "softens it)."
+                ),
             },
             "readings": {
                 "type": ["array", "null"], "items": {"type": "string"},
                 "description": (
-                    "When the text has two or more genuine readings, each stated "
-                    "plainly so the admin can pick one."
+                    "For ambiguous: two to four different rules the sentence could "
+                    "mean, each a complete short rule in plain words using the "
+                    "school's names (e.g. 'Grade 12 is the only class that uses "
+                    "the Physics lab in the afternoon'), so the admin can pick one "
+                    "with a click. Each must lead to a different timetable."
+                ),
+            },
+            "unknown_names": {
+                "type": ["array", "null"], "items": {"type": "string"},
+                "description": (
+                    "For unknown_reference: each name exactly as the admin typed "
+                    "it that matches no teacher, subject or class in the school's "
+                    "lists."
                 ),
             },
         },
@@ -772,6 +797,24 @@ def _sentence_context(text, teacher_names, subject_names, class_group_labels, sh
     return "\n\n".join(parts)
 
 
+# The older parser's reading rules, said in this parser's terms: it has no
+# "scheduling_rule" to fall back on, and splitting is done before a sentence
+# reaches it (services/rule_splitter.py).
+_IR_READING_RULES = (
+    _READING_RULES
+    .replace("- A reason with no slot (\"Mr. Khan has lab duty, so he's busy\") is not yet a\n"
+             "  rule - there is nothing to block. Use scheduling_rule and say what's missing.",
+             "- A reason with no slot (\"Mr. Khan has lab duty, so he's busy\") is not yet a\n"
+             "  rule - there is nothing to block. Use report_unclear (too_vague) and ask\n"
+             "  which days or periods he is busy.")
+    .replace("- One sentence can hold two rules with different scopes (\"No PE Friday and\n"
+             "  Maths first for Grade 10\"). In batch mode, split them.",
+             "- One sentence can hold two rules (\"No PE Friday and Maths first for Grade 10\")\n"
+             "  that one rule can't say. Use report_unclear (not_supported) and say each\n"
+             "  part should be added as its own rule; never record only one part.")
+)
+
+
 def _system_prompt(teacher_names, subject_names, class_group_labels, periods) -> str:
     return (
         "You turn one sentence from a school admin into a structured scheduling "
@@ -785,11 +828,18 @@ def _system_prompt(teacher_names, subject_names, class_group_labels, periods) ->
         "cheap: they will see it and fix it. Refusing to answer is what costs "
         "them, because there is nothing to correct.\n\n"
         "Prefer record_rule. Reach for report_unclear only when two genuinely "
-        "different rules are equally plausible, when there is nothing "
-        "measurable to enforce, or when a name matches nothing in the school's "
-        "data. If a rule has a clear main effect and a detail you cannot "
-        "capture, record the main effect and say in `description` what you left "
-        "out.\n\n"
+        "different rules are equally plausible AND would make the timetable "
+        "different, when there is nothing measurable to enforce, when a name "
+        "matches nothing in the school's data, or when the rule (or a part of it "
+        "that changes its meaning) cannot be applied. Never drop a part of the "
+        "rule that changes what it means: a rule that is only partly applied is "
+        "shown to the admin as if it were the whole rule. A missing detail that "
+        "has a standard reading is not a reason to ask: no class named means "
+        "every class, no teacher named means every teacher, and a rule is firm "
+        "unless the sentence softens it.\n\n"
+        "When you do use report_unclear, write for a busy school admin who may "
+        "read English as a second language: short sentences, common words, the "
+        "school's own names, and no technical words.\n\n"
         + _OUT_OF_SCOPE
         + "\n\n"
         f"Known teachers: {teacher_names}\n"
@@ -800,7 +850,7 @@ def _system_prompt(teacher_names, subject_names, class_group_labels, periods) ->
         "the text doesn't clearly match one, use report_unclear with "
         "reason='unknown_reference' rather than guessing which person was "
         "meant.\n\n"
-        + _READING_RULES
+        + _IR_READING_RULES
         + "\n\n"
         + _core_examples_text()
     )
@@ -819,6 +869,8 @@ class Unclear:
     explanation: str
     question: str | None = None
     readings: list[str] = field(default_factory=list)
+    # Names as typed that match nothing in the school (unknown_reference).
+    unknown_names: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1147,10 +1199,14 @@ def parse_rule_llm(
     class_group_labels: list[str],
     periods: list[tuple[int, int, str | None, bool]] | None = None,
     short_forms: dict | None = None,
+    clarification: tuple[str, str] | None = None,
 ) -> IRParse | None:
     """Parse one rule into the IR. Returns None if the LLM path is unavailable.
     `short_forms`: the school's confirmed short forms (services/aliases.py),
     given to the model as reading aids.
+    `clarification`: (question, answer) when the admin answered a question
+    about this sentence - read together with it, so they never retype the
+    rule to give one missing detail.
 
     An IRError from a well-formed-looking tool call is turned into an Unclear
     rather than being raised: from the admin's side a rule the model built
@@ -1181,7 +1237,7 @@ def parse_rule_llm(
             # After the breakpoint: varies per sentence, so it must not be part
             # of the cached prefix.
             system_blocks.append({"type": "text", "text": context})
-        messages = [{"role": "user", "content": text}]
+        messages = [{"role": "user", "content": _with_answer(text, clarification)}]
         response = client.messages.create(
             model=settings.llm_model,
             max_tokens=1500,
@@ -1213,9 +1269,12 @@ def parse_rule_llm(
         logger.exception("IR constraint parsing failed")
         return None
 
-    result = _read_block(block, text, usage)
+    # The deterministic checks read the answer as part of the sentence: "only
+    # Mondays" given as an answer is as much an "only" as one typed.
+    read_text = f"{text} {clarification[1]}" if clarification else text
+    result = _read_block(block, read_text, usage)
     if result.invalid is None:
-        return _in_school_terms(_sanity(result, text, periods), periods)
+        return _in_school_terms(_sanity(result, read_text, periods), periods)
 
     # The rule was refused. Most often the model read the sentence right and
     # built it wrong - "a double once a week" sent as "always doubles" plus
@@ -1256,10 +1315,22 @@ def parse_rule_llm(
         return result
     retry_usage = _usage(retry)
     combined = tuple(a + b for a, b in zip(usage, retry_usage))
-    second = _read_block(retry_block, text, combined)
+    second = _read_block(retry_block, read_text, combined)
     if second.invalid is not None:
         logger.warning("model produced an invalid IR rule twice for %r: %s", text, second.invalid)
-    return _in_school_terms(_sanity(second, text, periods), periods)
+    return _in_school_terms(_sanity(second, read_text, periods), periods)
+
+
+def _with_answer(text: str, clarification: tuple[str, str] | None) -> str:
+    """The sentence, and the admin's answer to the question asked about it."""
+    if not clarification:
+        return text
+    question, answer = clarification
+    return (
+        f"{text}\n\n"
+        f"(The admin was asked: \"{question.strip()}\" They answered: \"{answer.strip()}\". "
+        "Read the rule with that answer. Do not ask the same question again.)"
+    )
 
 
 def _in_school_terms(result: "IRParse", periods) -> "IRParse":
@@ -1440,11 +1511,15 @@ def _sanity(result: "IRParse", text: str, periods) -> "IRParse":
                     changed = True
                 elif not sel.days:
                     # Periods named but none kept: as read it bans them everywhere.
+                    who = _who(sel)
+                    where = _period_words(sorted(named))
                     return IRParse(usage=result.usage, unclear=Unclear(
                         reason="ambiguous",
-                        explanation="As read, this would rule out every one of those lessons, though the "
-                                    "sentence names particular periods.",
-                        question="Which periods should they be allowed in, or kept out of?",
+                        explanation=f"The rule names {where}, but it doesn't say if {who} should be "
+                                    f"kept to {'that period' if len(named) == 1 else 'those periods'} "
+                                    "or kept out of them.",
+                        question=f"Should {who} be only in {where}, or never in {where}?",
+                        readings=[f"{_cap(who)} only in {where}", f"{_cap(who)} never in {where}"],
                     ))
 
         # 3. "only in periods 1 to 3" read as "at least one in periods 1 to 3",
@@ -1501,10 +1576,12 @@ def _sanity(result: "IRParse", text: str, periods) -> "IRParse":
         if isinstance(f, Count) and f.relation in ("==", "<=") and f.value == 0 and numbers \
                 and f.selector.period_orders and set(f.selector.period_orders) >= set(numbers) \
                 and not f.selector.days:
+            who = _who(f.selector)
             return IRParse(usage=result.usage, unclear=Unclear(
                 reason="ambiguous",
-                explanation="As read, this would rule out every period of the day, so it could never be timetabled.",
-                question="Which periods should it be allowed in?",
+                explanation=f"As we read it, {who} would be kept out of every period of the day, so "
+                            f"{who} could never be timetabled.",
+                question=f"Which periods should {who} be allowed in?",
             ))
 
     # 8. "no more than one English period in a single day" read as "no two
@@ -1548,6 +1625,28 @@ def _sanity(result: "IRParse", text: str, periods) -> "IRParse":
     return IRParse(rule=rule, sentence=render(rule), usage=result.usage, adjusted=True)
 
 
+def _who(sel) -> str:
+    """What a rule is about, in the school's names: "Mrs. Rao", "PE for Grade 8"."""
+    from app.services.constraint_ir_english import _join
+    parts = []
+    if sel.subjects:
+        parts.append(_join(sel.subjects, "or"))
+    if sel.teachers:
+        parts.append(("with " if parts else "") + _join(sel.teachers, "or"))
+    if sel.class_groups:
+        parts.append(("for " if parts else "") + _join(sel.class_groups, "or"))
+    return " ".join(parts) or "these lessons"
+
+
+def _period_words(numbers: list[int]) -> str:
+    from app.services.constraint_ir_english import _join
+    return f"period {numbers[0]}" if len(numbers) == 1 else f"periods {_join(numbers, 'and')}"
+
+
+def _cap(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
 _SOFTENERS = re.compile(
     r"as far as poss|as much as poss|wherever poss|where(?:ver)? possible|if (?:at all )?poss|when(?:ever)? possible"
     r"|unless (?:it(?:'s| is) )?(?:absolutely |really )?(?:necessary|needed|unavoidable)|\bideally\b|\bpreferabl"
@@ -1571,7 +1670,8 @@ def _read_block(block, text: str, usage) -> "IRParse":
             reason=data.get("reason", "ambiguous"),
             explanation=data.get("explanation") or "This rule needs clarifying.",
             question=data.get("question"),
-            readings=list(data.get("readings") or []),
+            readings=[str(r) for r in (data.get("readings") or []) if str(r).strip()],
+            unknown_names=[str(n) for n in (data.get("unknown_names") or []) if str(n).strip()],
         ))
 
     seen: list[str] = []

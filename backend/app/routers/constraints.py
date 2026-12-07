@@ -12,7 +12,7 @@ from app.core.rate_limit import check_ai_quota
 from app.core.auth import get_current_user
 from app.core.database import get_db
 from app.models.school import ClassGroup, Constraint, Period, School, Subject, Teacher
-from app.services import aliases as school_aliases, plans, rule_events
+from app.services import aliases as school_aliases, plans, rule_events, rule_questions
 from app.services.rule_splitter import split_rules
 from app.services.rule_text_hints import typed_short_forms
 from app.models.user import User
@@ -985,36 +985,51 @@ def _batch_rows_via_ir(db, school_id, lines, data, seen_text, seen_rule, unread:
         results = list(pool.map(read, todo))
 
     rows: list[Constraint] = []
+    names = (data.teacher_names, data.subject_names, data.class_group_labels)
     for line, result in zip(todo, results):
         row = None
-        if result is not None and result.rule is not None and not _unknown_names(result.rule, data):
-            is_hard, weight = _STRENGTH.get(result.rule.strength, (True, 1))
-            row = Constraint(
-                school_id=school_id, type="ir", parameters=rule_to_dict(result.rule),
-                is_hard=is_hard, weight=weight, description=render_rule(result.rule),
-                source_text=line, parsed_by="llm-ir",
-            )
+        why = None
+        if result is not None and result.rule is not None:
+            unknown = _unknown_names(result.rule, data)
+            if unknown:
+                why = (f"It mentions {', '.join(unknown)}, which isn't in your school's data. "
+                       "Add it on its own to pick the right name.")
+            elif result.adjusted or not _plainly_read(result.rule, line, data.short_forms):
+                # The same safeguard as a rule typed on its own: a reading that
+                # rests on a guess at a name, or that a check had to correct,
+                # is shown before it is saved - never saved unseen in a batch.
+                why = f"Please check this one on its own. We read it as: “{result.sentence}”"
+            else:
+                is_hard, weight = _STRENGTH.get(result.rule.strength, (True, 1))
+                row = Constraint(
+                    school_id=school_id, type="ir", parameters=rule_to_dict(result.rule),
+                    is_hard=is_hard, weight=weight, description=render_rule(result.rule),
+                    source_text=line, parsed_by="llm-ir",
+                )
+        elif result is not None:
+            # The rule parser answered but couldn't settle on a rule - it had a
+            # question, or the rule can't be applied. The older parser's guess
+            # would be just that, so the line is handed back with what was
+            # found, in plain words, to be added on its own.
+            if result.unclear is not None:
+                shown = rule_questions.finalise(result.unclear, line, *names)
+                why = shown["question"] or shown["explanation"]
+            else:
+                why = "We couldn't read this one. Please add it on its own."
         else:
+            # No reading at all (the AI was unavailable for this line): the
+            # older parser, so nothing a batch used to manage is lost.
             item = _apply_parsed_constraint(db, school_id, _parse_text_to_constraint(line, data, True), data, source_text=line)
             row = Constraint(
                 school_id=school_id, type=item.db_type, parameters=item.parameters,
                 is_hard=item.is_hard, weight=item.weight, description=item.description,
                 source_text=item.source_text, parsed_by=item.parsed_by,
             )
-            # The rule parser answered but couldn't settle on a rule (it had a
-            # question, or the line names someone the school doesn't have), and
-            # the older parser only managed a rule the solver won't apply.
-            # Saving that would add a card that does nothing; handing the line
-            # back lets the admin add it on its own, where the question is asked.
-            if unread is not None and result is not None and not _is_enforced(row):
-                why = None
-                if result.unclear is not None:
-                    why = result.unclear.question or result.unclear.explanation
-                elif result.rule is not None:
-                    why = f"It mentions {', '.join(_unknown_names(result.rule, data))}, which this school doesn't have."
+        if row is None:
+            if unread is not None:
                 unread.append({"text": line, "reason": why or "This one needs to be added on its own."})
-                logger.info("batch line not read as a rule: %r (%s)", line, why)
-                continue
+                logger.info("batch line not saved: %r (%s)", line, why)
+            continue
         key = _rule_key(row.type, row.parameters)
         if key in seen_rule:
             continue
@@ -1259,20 +1274,52 @@ def interpret_constraint(
     check_ai_quota("llm", current_user.id, per_hour=60)
     plans.require_ai(db, db.get(School, payload.school_id))
 
+    def log(kind, detail):
+        rule_events.record(kind, payload.text, school_id=payload.school_id, user_id=current_user.id, detail=detail)
+
+    try:
+        return _interpret(payload, db, log)
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001 - never a 500 for a sentence; logged in full
+        # Our failure, not the admin's: said plainly, and logged with the
+        # sentence so it can be reproduced.
+        logger.exception("interpreting a rule failed for %r", payload.text)
+        log("invalid", {"error": "exception while interpreting (see server log)"})
+        return ConstraintInterpretResponse(understood=False, reason="parser_failed", explanation=_PARSER_FAILED)
+
+
+_PARSER_FAILED = (
+    "Something went wrong on our side while reading this rule. Nothing was saved. "
+    "Please try again. If it happens again, try saying it in a shorter way."
+)
+
+
+def _interpret(payload: ConstraintInterpretRequest, db: Session, log) -> ConstraintInterpretResponse:
     data = _load_resolution_data(db, payload.school_id)
+    names = (data.teacher_names, data.subject_names, data.class_group_labels)
+    clarification = (payload.clarification.question, payload.clarification.answer) if payload.clarification else None
+
     # Two rules typed in one go ("Priya is off on Monday and leaves after lunch
-    # on Friday") are added together, each read on its own.
-    pieces = split_rules(payload.text, data.teacher_names, data.subject_names)
+    # on Friday") are added together, each read on its own. Not after an
+    # answer: the question was about this sentence as one rule.
+    pieces = [] if clarification else split_rules(payload.text, data.teacher_names, data.subject_names)
     if len(pieces) >= 2:
         return ConstraintInterpretResponse(
             understood=False, reason="several", readings=pieces,
-            explanation=f"That's {len(pieces)} rules. Add them all, and each is read and saved on its own.",
+            explanation=(
+                f"Your message has {len(pieces)} separate rules. Add them all and each one is read "
+                "on its own. Any rule we can't be sure about comes back to you to check."
+            ),
         )
-    result = parse_rule_llm(
-        payload.text, data.teacher_names, data.subject_names,
-        data.class_group_labels, data.periods, short_forms=data.short_forms,
-    )
 
+    def parse(answer):
+        return parse_rule_llm(
+            payload.text, data.teacher_names, data.subject_names,
+            data.class_group_labels, data.periods, short_forms=data.short_forms, clarification=answer,
+        )
+
+    result = parse(clarification)
     if result is None:
         # No key, or the call failed. Saying so beats falling back to the regex
         # parser here: this endpoint's contract is "what did you understand",
@@ -1280,49 +1327,58 @@ def interpret_constraint(
         # what the confirmation step is for.
         raise HTTPException(
             status_code=503,
-            detail="Rule interpretation is unavailable right now. Try again shortly.",
+            detail="We can't read rules right now. Nothing was saved. Please try again in a minute.",
         )
 
-    def log(kind, detail):
-        rule_events.record(kind, payload.text, school_id=payload.school_id, user_id=current_user.id, detail=detail)
+    # A question with a standard answer - "which classes?" about a rule that
+    # names none - is answered here and the sentence read again, once,
+    # rather than being put to the admin.
+    if result.unclear is not None and clarification is None:
+        asked = result.unclear.question
+        auto = rule_questions.standard_answer(result.unclear.reason, asked, payload.text, data.teacher_names)
+        if auto:
+            log("auto_answered", {"question": asked, "answer": auto})
+            again = parse((asked, auto))
+            if again is not None and again.rule is not None:
+                # Shown for confirmation rather than saved straight away: the
+                # admin should see the reading the standard answer gave.
+                result, clarification = again, (asked, auto)
 
     if result.invalid is not None:
         log("invalid", {"error": str(result.invalid)[:500]})
         # The model answered, was told why its rule was refused, and still sent
-        # one the schema would not take (see parse_rule_llm's retry). The admin
-        # can't act on the validator's wording, so they get something they can
-        # act on - but it is logged as the defect it is, rather than being
-        # filed as the admin having written an unclear sentence.
-        return ConstraintInterpretResponse(
-            understood=False, reason="not_supported",
-            explanation=(
-                "I understood what you meant but couldn't turn it into a rule the "
-                "timetable can apply - this kind of rule may not be supported yet. "
-                "If it has several parts, try adding them as separate rules."
-            ),
-        )
+        # one the schema would not take (see parse_rule_llm's retry). That is a
+        # defect on our side, logged as one - not the admin's sentence being
+        # unclear, and not "this kind of rule isn't supported", which would be
+        # a claim nobody checked.
+        return ConstraintInterpretResponse(understood=False, reason="parser_failed", explanation=(
+            "We couldn't turn this into a rule this time. Nothing was saved. Try saying it a little "
+            "differently, or as two shorter rules. We've noted it so we can fix it."
+        ))
 
     if result.unclear is not None:
         u = result.unclear
+        shown = rule_questions.finalise(u, payload.text, *names)
         log("unclear", {"reason": u.reason, "explanation": u.explanation, "question": u.question,
-                        "readings": list(u.readings or [])})
-        return ConstraintInterpretResponse(
-            understood=False, reason=u.reason, explanation=u.explanation,
-            question=u.question, readings=u.readings,
-        )
+                        "readings": list(u.readings or []), "shown": shown})
+        return ConstraintInterpretResponse(understood=False, **shown)
 
     unknown = _unknown_names(result.rule, data)
     # Saved without a "did you mean" when nothing about the reading is a guess:
     # every name it uses is in the sentence, and no check had to correct it.
-    # Anything else is shown first.
-    confident = not unknown and not result.adjusted and _plainly_read(result.rule, payload.text, data.short_forms)
+    # Anything else is shown first - and so is any rule read with an answer,
+    # since the answer may have been read differently from how it was meant.
+    read_text = f"{payload.text} {clarification[1]}" if clarification else payload.text
+    confident = (not unknown and not result.adjusted and clarification is None
+                 and _plainly_read(result.rule, read_text, data.short_forms))
     log("interpreted", {"sentence": result.sentence, "rule": rule_to_dict(result.rule), "unknown_names": unknown,
-                        "confident": confident})
+                        "confident": confident, "clarification": list(clarification) if clarification else None})
     return ConstraintInterpretResponse(
         understood=True,
         sentence=result.sentence,
         rule=rule_to_dict(result.rule),
         unknown_names=unknown,
+        suggestions=rule_questions.suggestions_for(unknown, *names) if unknown else {},
         confident=confident,
     )
 

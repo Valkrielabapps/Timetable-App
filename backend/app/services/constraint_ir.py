@@ -685,6 +685,10 @@ def _conditional_from_dict(data: dict) -> Conditional:
     if not isinstance(when, dict) or not isinstance(then, dict):
         raise IRError("a conditional rule needs both when and then")
     when_form = _count_from_dict(when)
+    if when_form.exists_over:
+        # "Wherever some day has ..." as a condition has no group to apply the
+        # consequence in; nothing a school writes needs it.
+        raise IRError("a conditional rule's condition cannot use exists_over")
     then_form = form_from_dict(then)
     if isinstance(then_form, Run) and then_form.blocks is not None:
         # Blocks are counted across the week; a condition per group would

@@ -285,6 +285,23 @@ export default function ConstraintsTab({
     }
   }
 
+  // The answer to the one question asked about the sentence - a choice
+  // clicked, a suggested name, or a few typed words. The sentence is read
+  // again with it; what comes back is shown, never saved unseen.
+  async function handleAnswer(question, answer) {
+    if (!pending?.typed) return
+    setConfirming(true)
+    setError(null)
+    try {
+      const interpretation = await api.interpretConstraint(schoolId, pending.typed, { question, answer })
+      setPending({ typed: pending.typed, interpretation, answered: answer })
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setConfirming(false)
+    }
+  }
+
   async function handleConfirm() {
     if (!pending?.interpretation?.rule) return
     setConfirming(true)
@@ -454,10 +471,12 @@ export default function ConstraintsTab({
             <ConstraintInterpretation
               typed={pending.typed}
               interpretation={pending.interpretation}
+              answered={pending.answered}
               saving={confirming}
               onConfirm={handleConfirm}
               onReword={handleReword}
               onAddAll={handleAddAll}
+              onAnswer={handleAnswer}
               onCancel={() => {
                 report('cancelled')
                 setPending(null)

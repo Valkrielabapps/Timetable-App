@@ -376,8 +376,13 @@ export const api = {
   // failing to parse - it produces a valid rule that quietly schedules
   // something nobody asked for. The sentence this returns is what the admin
   // checks before anything is written.
-  interpretConstraint: (schoolId, text) =>
-    post("/constraints/interpret", { school_id: schoolId, text }),
+  // `clarification` ({ question, answer }) is the admin's answer to the one
+  // question asked about this sentence - read together with it, so the rule
+  // is never retyped to give a single missing detail.
+  interpretConstraint: (schoolId, text, clarification) =>
+    post("/constraints/interpret", clarification
+      ? { school_id: schoolId, text, clarification }
+      : { school_id: schoolId, text }),
   // Save a rule the admin has just been shown and accepted. Takes the rule
   // back rather than the text, so what gets stored is what they read - a
   // re-parse could return something different, and then the sentence they

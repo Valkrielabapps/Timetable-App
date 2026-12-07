@@ -867,68 +867,83 @@ def _bucket(model, penalties, atoms, form: Bucket, index, weight, tag: str) -> N
                 penalties.append(weight * differ)
 
 
+class _Gated:
+    """The model, with every constraint added through it enforced only where
+    `literal` holds. Variables and the max/min equalities that define
+    indicators pass straight through: they only name things, and stay true
+    whether or not the rule applies."""
+
+    def __init__(self, model, literal):
+        self._model = model
+        self._literal = literal
+
+    def Add(self, constraint):  # noqa: N802 - mirrors CpModel
+        return self._model.Add(constraint).OnlyEnforceIf(self._literal)
+
+    def __getattr__(self, name):
+        return getattr(self._model, name)
+
+
+def _holds_for(actual: int, relation: str, value: int) -> bool:
+    if relation == "<=":
+        return actual <= value
+    if relation == ">=":
+        return actual >= value
+    return actual == value
+
+
 def _conditional(model, penalties, atoms, form: Conditional, index, weight, tag: str) -> None:
     """Enforce `then` only in the groups where `when` holds.
 
-    `when` becomes an indicator per group, and `then` is added under
-    OnlyEnforceIf - which is what lets "on days Priya teaches Grade 12 she
-    teaches at most 5 periods" be one rule rather than a rule language of its
-    own.
+    `when` becomes an indicator per group, and `then` - whatever its form - is
+    compiled over that group's lessons with every constraint gated on the
+    indicator. That is what lets "on days Priya teaches Grade 12 she teaches at
+    most 5 periods" and "on days Grade 9 has a double Science, no more than 2
+    Maths in a row" each be one rule rather than a rule language of their own.
+
+    Every form is compiled the same way it is on its own (distinct counts,
+    blocks, adjacency, spreads), so a consequence the checker
+    (constraint_ir_checker._check_conditional) holds a timetable to is one the
+    solver enforced. An earlier version applied only plain counts and silently
+    did nothing for any other consequence while the rule showed as applied.
     """
-    when_resolved = _resolve(form.when.selector, index)
-    when_pool = _pool(atoms, _side(form.when.scope, form.when.selector))
+    when = form.when
+    when_resolved = _resolve(when.selector, index)
+    when_pool = _pool(atoms, _side(when.scope, when.selector))
+    compile_then = _COMPILERS[type(form.then)]
 
-    for key, group in _group(when_pool, form.scope).items():
+    # Every group the rule could apply in: those the condition's lessons fall
+    # into. A condition that holds with none of its lessons scheduled ("at
+    # most 2 Art periods that day") holds in a group with no Art at all.
+    groups = _group(when_pool, form.scope)
+    for key in _group(atoms, form.scope):
+        groups.setdefault(key, [])
+
+    for key, group in groups.items():
         name = f"ir_{tag}_{'_'.join(str(k) for k in key)}"
-        trigger_vars = _distinct_vars(a.var for a in group if _matches(a, when_resolved))
-        if not trigger_vars:
-            continue
-
-        holds = model.NewBoolVar(f"{name}_when")
-        total = sum(trigger_vars)
-        if form.when.relation == ">=":
-            # holds <=> total >= value
-            model.Add(total >= form.when.value).OnlyEnforceIf(holds)
-            model.Add(total <= form.when.value - 1).OnlyEnforceIf(holds.Not())
-        elif form.when.relation == "<=":
-            model.Add(total <= form.when.value).OnlyEnforceIf(holds)
-            model.Add(total >= form.when.value + 1).OnlyEnforceIf(holds.Not())
+        expr, present = _count_expr(model, group, when_resolved, when, f"{name}_when")
+        if not present:
+            if not _holds_for(0, when.relation, when.value):
+                continue  # the condition can never hold here
+            gate = model  # it always holds here
         else:
-            model.Add(total == form.when.value).OnlyEnforceIf(holds)
-            # == is the awkward one: "not equal" needs both directions, so the
-            # negative side is left unconstrained. That makes `holds` an
-            # over-approximation - it may be 0 when the count happens to match,
-            # so the consequence is sometimes skipped rather than wrongly
-            # applied. Erring towards under-enforcing is the safe direction:
-            # the rule shows up as unmet rather than silently distorting a
-            # timetable nobody asked to change.
-            pass
-
-        # The consequence shares the condition's groups, so it is applied over
-        # this group's atoms only, gated on `holds`.
-        then = form.then
-        if isinstance(then, Count):
-            then_resolved = _resolve(then.selector, index)
-            then_pool = _pool(atoms, _side(then.scope, then.selector))
-            then_group = [a for a in _group(then_pool, form.scope).get(key, [])
-                          if _matches(a, then_resolved)]
-            if not then_group:
-                continue
-            expr = sum(_distinct_vars(a.var for a in then_group))
-            if weight is None:
-                if then.relation == "<=":
-                    model.Add(expr <= then.value).OnlyEnforceIf(holds)
-                elif then.relation == ">=":
-                    model.Add(expr >= then.value).OnlyEnforceIf(holds)
-                else:
-                    model.Add(expr == then.value).OnlyEnforceIf(holds)
+            holds = model.NewBoolVar(f"{name}_when")
+            if when.relation == ">=":
+                model.Add(expr >= when.value).OnlyEnforceIf(holds)
+                model.Add(expr <= when.value - 1).OnlyEnforceIf(holds.Not())
+            elif when.relation == "<=":
+                model.Add(expr <= when.value).OnlyEnforceIf(holds)
+                model.Add(expr >= when.value + 1).OnlyEnforceIf(holds.Not())
             else:
-                slack = model.NewIntVar(0, 10_000, f"{name}_slack")
-                if then.relation in ("<=", "=="):
-                    model.Add(expr <= then.value + slack).OnlyEnforceIf(holds)
-                if then.relation in (">=", "=="):
-                    model.Add(expr >= then.value - slack).OnlyEnforceIf(holds)
-                penalties.append(weight * slack)
+                model.Add(expr == when.value).OnlyEnforceIf(holds)
+                model.Add(expr != when.value).OnlyEnforceIf(holds.Not())
+            gate = _Gated(model, holds)
+
+        # The consequence applies to this group's lessons only.
+        in_group = [a for a in atoms if tuple(_SCOPE_KEY[d](a) for d in form.scope) == key]
+        if in_group:
+            compile_then(gate, penalties, in_group, form.then, index, weight,
+                         f"{tag}_c{'_'.join(str(k) for k in key)}")
 
 
 _COMPILERS = {

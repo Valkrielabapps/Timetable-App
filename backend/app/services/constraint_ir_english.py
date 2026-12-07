@@ -174,7 +174,16 @@ def _scope_time(scope: tuple[str, ...], sel: Selector) -> str:
     Suppressed when the selector already names days, so "Mrs. Rao has no
     periods on Saturday" doesn't become "...in the week on Saturday".
     """
-    if sel.days or sel.period_orders or sel.period_positions:
+    # Named days say when; named periods don't say whether the count is per
+    # day or per week, so "on any day" stays: "at most 4 periods in periods 1
+    # to 5" with the day left out reads as a weekly total.
+    if sel.days:
+        return ""
+    if "period" in scope:
+        return "in every period"
+    if "day" in scope:
+        return "on any day"
+    if sel.period_orders or sel.period_positions:
         return ""
     if "period" in scope:
         return "in every period"
@@ -271,6 +280,9 @@ def _render_count(form: Count, suppress_time: bool = False, layout: tuple | None
         if ban:
             return ban
     sel = form.selector
+    special = _render_count_plainly(form, suppress_time)
+    if special:
+        return special
     subject, used = _scope_subject(form.scope, sel)
     time = "" if suppress_time else _scope_time(form.scope, sel)
     if form.exists_over:
@@ -318,11 +330,60 @@ def _render_count(form: Count, suppress_time: bool = False, layout: tuple | None
     # "Every class has no PE periods" is grammatical and horrible. The negative
     # belongs on the subject when the subject is a universal.
     for universal in ("every class", "every teacher"):
-        if sentence.startswith(f"{universal} has no "):
+        if sentence.startswith(f"{universal} has no ") and not form.exists_over:
             rest = sentence[len(f"{universal} has no "):]
             sentence = f"no {universal[len('every ')::]} has {rest}"
             break
     return sentence
+
+
+def _render_count_plainly(form: Count, suppress_time: bool) -> str | None:
+    """Counts that read badly said the general way, said the way a school
+    says them. Each keeps every part of the rule; None for anything else."""
+    sel = form.selector
+    noun = _lesson_noun(sel)
+
+    # "Every teacher has at least one day with no periods" - not "no teacher
+    # has periods on at least one day", which says the opposite.
+    if form.exists_over and not form.distinct and len(form.exists_over) == 1:
+        which = _EXISTS_NOUN.get(form.exists_over[0], form.exists_over[0])
+        rest = tuple(d for d in form.scope if d not in form.exists_over)
+        subject, used = _scope_subject(rest, sel)
+        whose = _whose(sel, used)
+        amount = _amount(form.relation, form.value, f"{whose} {noun}".strip() if whose else noun)
+        among = f" ({_days(sel.days)})" if sel.days and which == "day" else ""
+        when = _when(Selector(period_orders=sel.period_orders, period_positions=sel.period_positions))
+        return f"{subject} has at least one {which}{among} with {amount}" + (f" {when}" if when else "")
+
+    if form.distinct or form.exists_over:
+        # "Grade 9's Science periods are all taught by one teacher".
+        if form.distinct == "teacher" and form.relation in ("<=", "==") and form.value == 1 \
+                and "teacher" not in form.scope:
+            if form.scope:
+                subject, used = _scope_subject(form.scope, sel)
+                return f"for {subject}, all {_describe_lessons(sel, used)} are taught by one teacher"
+            return f"all {_describe_lessons(sel)} are taught by one teacher"
+        return None
+
+    # "Every class has a lesson in every period" - no free periods.
+    if "period" in form.scope and sel.is_empty() and form.relation == ">=" and form.value == 1:
+        subject, _ = _scope_subject(tuple(d for d in form.scope if d != "period"), sel)
+        return f"{subject} has a lesson in every period (no free periods)"
+
+    # "Every class has at most 1 period of each subject on any day".
+    if "subject" in form.scope and not sel.subjects:
+        rest = tuple(d for d in form.scope if d != "subject")
+        subject, used = _scope_subject(rest, sel)
+        whose = _whose(sel, used)
+        amount = _amount(form.relation, form.value, f"{whose} periods".strip() if whose else "periods")
+        if sel.not_subjects:
+            amount += f" of each subject other than {_join(sel.not_subjects, 'or')}"
+        else:
+            amount += " of each subject"
+        when = _when(sel)
+        time = "" if suppress_time else _scope_time(rest, sel)
+        return " ".join(p for p in (f"{subject} has {amount}", when, time) if p)
+    return None
 
 
 def _common(first: Selector, second: Selector) -> Selector:
@@ -358,6 +419,20 @@ def _sides(first: Selector, second: Selector, used: frozenset[str]) -> tuple[str
 
 
 def _render_run(form: Run) -> str:
+    if "subject" in form.scope and not form.selector.subjects and form.max_consecutive is not None \
+            and form.block_size is None and form.blocks is None:
+        # "For every class, no subject runs more than 2 periods back to back".
+        rest = tuple(d for d in form.scope if d != "subject")
+        subject, used = _scope_subject(rest, form.selector)
+        whose = _whose(form.selector, used)
+        when = _when(form.selector)
+        which = "no subject" + (f" other than {_join(form.selector.not_subjects, 'or')}"
+                                if form.selector.not_subjects else "")
+        of = f" of {whose}" if whose else ""
+        n = form.max_consecutive
+        body = (f"{which} has two{of} periods back to back" if n == 1
+                else f"{which} runs more than {n}{of} periods back to back")
+        return f"for {subject}, {body}" + (f" {when}" if when else "") + " on any day"
     subject, used = _scope_subject(form.scope, form.selector)
     lessons = _describe_lessons(form.selector, used)
     if form.blocks is not None:
@@ -378,7 +453,7 @@ def _render_run(form: Run) -> str:
     clauses = []
     if form.block_size is not None:
         clauses.append(
-            f"{lessons} are scheduled in blocks of {form.block_size} consecutive periods"
+            f"{lessons} always come in blocks of {form.block_size} back to back, never one on its own"
         )
     if form.max_consecutive is not None:
         n = form.max_consecutive
@@ -390,7 +465,10 @@ def _render_run(form: Run) -> str:
             )
     body = _join(clauses)
     # A run is always within a day - saying so removes the reading where the
-    # count carries across days.
+    # count carries across days. A block rule already says it ("back to
+    # back"), and a trailing "on any day" there reads as part of "on its own".
+    if form.max_consecutive is None:
+        return f"for {subject}, {body}"
     return f"for {subject}, {body} on any day"
 
 
@@ -456,12 +534,13 @@ def _render_balance(form: Balance) -> str:
     subject, used = _scope_subject(form.scope, form.selector)
     lessons = _describe_lessons(form.selector, used)
     across = _join([_ACROSS_NOUN.get(d, d) for d in form.across])
+    unit = _join([{"day": "day", "period": "period", "class_group": "class", "teacher": "teacher",
+                   "subject": "subject"}.get(d, d) for d in form.across])
     if form.max_spread == 0:
         return f"{subject} has the same number of {lessons} across {across}"
     return (
-        f"{subject} has {lessons} spread across {across}, with at most "
-        f"{form.max_spread} {_plural(form.max_spread, 'period')} between the "
-        f"fullest and the emptiest"
+        f"{subject} has {lessons} spread across {across}, so the busiest and the quietest "
+        f"{unit} differ by at most {form.max_spread} {_plural(form.max_spread, 'period')}"
     )
 
 
@@ -471,8 +550,8 @@ def _render_span(form: Span) -> str:
     clauses = []
     if form.max_span is not None:
         clauses.append(
-            f"{lessons} fall within {form.max_span} consecutive periods, "
-            f"whichever {form.max_span} those are"
+            f"all {lessons if lessons != 'periods' else 'their periods'} fall within "
+            f"{form.max_span} periods in a row (any {form.max_span})"
         )
     if form.max_idle is not None:
         if form.max_idle == 0:
@@ -486,6 +565,15 @@ def _render_span(form: Span) -> str:
 
 
 def _render_conditional(form: Conditional) -> str:
+    if "day" in form.scope and "day" in form.when.scope and not form.when.selector.days:
+        # "On any day when Priya has a Grade 12 period, Priya has at most 5
+        # periods that day" - the day said once, where it belongs.
+        condition = _render_count(form.when, suppress_time=True, as_ban=False)
+        if isinstance(form.then, Count) and "day" in form.then.scope and not form.then.selector.days:
+            consequence = _render_count(form.then, suppress_time=True) + " that day"
+        else:
+            consequence = render_form(form.then)
+        return f"on any day when {condition}, {consequence}"
     condition = _render_count(form.when, as_ban=False)
     if isinstance(form.then, Count) and form.then.scope == form.when.scope:
         # "...on any day, ... on any day" - the condition already framed it.

@@ -168,3 +168,33 @@ describe('ConstraintsTab rule entry', () => {
     expect(api.confirmConstraint).not.toHaveBeenCalled()
   })
 })
+
+
+describe('ConstraintsTab, answering a question about a rule', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    api.confirmConstraint.mockResolvedValue({ id: 1 })
+  })
+
+  it('reads the sentence again with the answer, and shows the result instead of saving it', async () => {
+    api.interpretConstraint
+      .mockResolvedValueOnce({
+        understood: false, reason: 'ambiguous', explanation: 'Two readings.',
+        question: 'Should PE be only in periods 1 and 2, or never in periods 1 and 2?',
+        readings: ['PE only in periods 1 and 2', 'PE never in periods 1 and 2'], can_answer: true,
+      })
+      .mockResolvedValueOnce({ ...READING, sentence: 'No PE in period 1 or 2.', confident: true })
+    setup()
+    type('PE periods 1 and 2')
+    fireEvent.click(await screen.findByRole('button', { name: 'PE never in periods 1 and 2' }))
+
+    expect(await screen.findByText('No PE in period 1 or 2.')).toBeInTheDocument()
+    expect(api.interpretConstraint).toHaveBeenLastCalledWith(1, 'PE periods 1 and 2', {
+      question: 'Should PE be only in periods 1 and 2, or never in periods 1 and 2?',
+      answer: 'PE never in periods 1 and 2',
+    })
+    // Shown to check, even marked confident: the answer may have been read
+    // differently from how it was meant.
+    expect(api.confirmConstraint).not.toHaveBeenCalled()
+  })
+})

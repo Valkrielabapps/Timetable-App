@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 KINDS = (
     "interpreted", "unclear", "invalid", "confirmed", "cancelled", "reworded",
     "batch_unread", "not_applied", "quick_delete",
+    # A question the parser asked that has a standard answer, answered without
+    # asking the admin (services/rule_questions.py).
+    "auto_answered",
 )
 TRIAGE = ("misread", "checker", "unsupported", "ambiguous", "fine")
 # A rule deleted this soon after it was saved was most likely not what the

@@ -111,10 +111,8 @@ def test_a_distinct_count_names_the_lessons_it_counts_across():
                     selector={"subjects": ["Science"], "class_groups": ["Grade 9"]},
                     distinct="teacher", relation="<=", value=1)
     assert "Science" in sentence
-    assert sentence == (
-        "Grade 9 has at most 1 different teacher across its Science periods in "
-        "the week."
-    )
+    # Said the way a school says it - one teacher for all of them.
+    assert sentence == "All Grade 9 Science periods are taught by one teacher."
 
 
 def test_a_distinct_count_over_everything_does_not_pad_the_sentence():
