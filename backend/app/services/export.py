@@ -243,15 +243,22 @@ def _has_content(rows: list[list[str]]) -> bool:
     return any(any(r[1:]) for r in rows[1:])
 
 
-def _school_grids(data: dict) -> list[tuple[str, str, list[list[str]]]]:
-    """(sheet name, page title, rows) for every section, then every teacher."""
+def _keep(only: dict | None, kind: str, item_id: int) -> bool:
+    """Whether a page is in this export: everything when `only` is None, else
+    the chosen sections and teachers ({"sections": ids, "teachers": ids})."""
+    return only is None or item_id in only.get(kind, ())
+
+
+def _school_grids(data: dict, only: dict | None = None) -> list[tuple[str, str, list[list[str]]]]:
+    """(sheet name, page title, rows) for every section, then every teacher -
+    or only the ones chosen (see _keep)."""
     grids = []
-    for cg in data["class_groups"]:
+    for cg in (c for c in data["class_groups"] if _keep(only, "sections", c.id)):
         rows = _grid_rows(data, data["entries_by_class_period"], cg.id, mode="section")
         if _has_content(rows):
             label = _class_group_label(cg)
             grids.append((label, f"{label} - Timetable", rows))
-    for teacher in data["teachers"]:
+    for teacher in (t for t in data["teachers"] if _keep(only, "teachers", t.id)):
         rows = _grid_rows(data, data["entries_by_teacher_period"], teacher.id, mode="teacher")
         if _has_content(rows):
             grids.append((teacher.name, f"{teacher.name} - Teaching Schedule", rows))
@@ -292,6 +299,7 @@ def _excel(grids, school_name: str = "", free_plan: bool = False, branded: bool 
     Cells use rich text for the bold/muted split. A reader that ignores rich
     text (or openpyxl loading the file back) still sees the same plain text,
     one item per line."""
+    from copy import copy
     from datetime import date
 
     from openpyxl.cell.rich_text import CellRichText, TextBlock
@@ -315,6 +323,20 @@ def _excel(grids, school_name: str = "", free_plan: bool = False, branded: bool 
     room_font = InlineFont(rFont="Calibri", sz=8, color="737373")
     block_font = InlineFont(rFont="Calibri", b=True, sz=8, color="047857")
 
+    # openpyxl registers a style every time one is set on a cell, hashing it
+    # against every style so far - most of a big school's export. Each look
+    # is set once, on its first cell, and copied to every other cell after.
+    looks: dict = {}
+
+    def look(c, key, **attrs):
+        if key in looks:
+            c._style = copy(looks[key])
+            return c
+        for name, value in attrs.items():
+            setattr(c, name, value)
+        looks[key] = copy(c._style)
+        return c
+
     for sheet_name, _title, rows, meta in grids:
         ws = wb.create_sheet(_safe_sheet_name(sheet_name))
         ws.sheet_view.showGridLines = False
@@ -322,27 +344,25 @@ def _excel(grids, school_name: str = "", free_plan: bool = False, branded: bool 
         last_col = n_days + 1
 
         # Heading block
-        ws.cell(row=1, column=1, value=meta["heading"]).font = Font(name="Calibri", bold=True, size=18, color="171717")
-        ws.cell(row=2, column=1, value=meta["kind"]).font = Font(name="Calibri", size=10, color="737373")
+        look(ws.cell(row=1, column=1, value=meta["heading"]), "title",
+             font=Font(name="Calibri", bold=True, size=18, color="171717"))
+        look(ws.cell(row=2, column=1, value=meta["kind"]), "kind", font=Font(name="Calibri", size=10, color="737373"))
         if branded:
-            brand = ws.cell(row=1, column=last_col, value="Rivelle")
-            brand.font = Font(name="Calibri", bold=True, size=10, color="171717")
-            brand.alignment = Alignment(horizontal="right", vertical="center")
+            look(ws.cell(row=1, column=last_col, value="Rivelle"), "brand",
+                 font=Font(name="Calibri", bold=True, size=10, color="171717"),
+                 alignment=Alignment(horizontal="right", vertical="center"))
         if school_name:
-            sc = ws.cell(row=2, column=last_col, value=school_name)
-            sc.font = Font(name="Calibri", size=10, color="737373")
-            sc.alignment = Alignment(horizontal="right")
+            look(ws.cell(row=2, column=last_col, value=school_name), "school",
+                 font=Font(name="Calibri", size=10, color="737373"), alignment=Alignment(horizontal="right"))
         ws.row_dimensions[1].height = 28
         ws.row_dimensions[3].height = 8
 
         # Header row
         head_row = 4
         for col, label in enumerate(rows[0], start=1):
-            c = ws.cell(row=head_row, column=col, value=label)
-            c.font = Font(name="Calibri", bold=True, size=11, color="FFFFFF")
-            c.fill = fill("171717")
-            c.alignment = centre
-            c.border = Border(left=Side(style="thin", color="404040"), right=Side(style="thin", color="404040"))
+            look(ws.cell(row=head_row, column=col, value=label), "head",
+                 font=Font(name="Calibri", bold=True, size=11, color="FFFFFF"), fill=fill("171717"), alignment=centre,
+                 border=Border(left=Side(style="thin", color="404040"), right=Side(style="thin", color="404040")))
         ws.row_dimensions[head_row].height = 26
         ws.column_dimensions["A"].width = 14
         for col in range(2, last_col + 1):
@@ -353,14 +373,12 @@ def _excel(grids, school_name: str = "", free_plan: bool = False, branded: bool 
         for row in meta["cells"]:
             r += 1
             if row["is_break"]:
-                ws.cell(row=r, column=1).fill = fill("ECFDF5")
-                ws.cell(row=r, column=1).border = border
-                band = ws.cell(row=r, column=2, value=row["label"])
-                band.font = Font(name="Calibri", italic=True, size=10, color="047857")
-                band.alignment = centre
-                for col in range(2, last_col + 1):
-                    ws.cell(row=r, column=col).fill = fill("ECFDF5")
-                    ws.cell(row=r, column=col).border = border
+                look(ws.cell(row=r, column=1), "break", fill=fill("ECFDF5"), border=border)
+                look(ws.cell(row=r, column=2, value=row["label"]), "band",
+                     font=Font(name="Calibri", italic=True, size=10, color="047857"), alignment=centre,
+                     fill=fill("ECFDF5"), border=border)
+                for col in range(3, last_col + 1):
+                    look(ws.cell(row=r, column=col), "break", fill=fill("ECFDF5"), border=border)
                 if n_days > 1:
                     ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=last_col)
                 ws.row_dimensions[r].height = 20
@@ -368,18 +386,13 @@ def _excel(grids, school_name: str = "", free_plan: bool = False, branded: bool 
 
             stripe = "FAFAFA" if teaching_index % 2 else "FFFFFF"
             teaching_index += 1
-            p = ws.cell(row=r, column=1, value=row["label"])
-            p.font = Font(name="Calibri", bold=True, size=10, color="171717")
-            p.fill = fill("F5F5F5")
-            p.alignment = left_mid
-            p.border = border
+            look(ws.cell(row=r, column=1, value=row["label"]), "period",
+                 font=Font(name="Calibri", bold=True, size=10, color="171717"), fill=fill("F5F5F5"),
+                 alignment=left_mid, border=border)
 
             lines_needed = 2
             for d, cell in enumerate(row["cells"]):
-                c = ws.cell(row=r, column=d + 2)
-                c.fill = fill(stripe)
-                c.alignment = centre
-                c.border = border
+                c = look(ws.cell(row=r, column=d + 2), f"cell{stripe}", fill=fill(stripe), alignment=centre, border=border)
                 blocks = []
                 if cell["block"]:
                     blocks.append(TextBlock(block_font, cell["block"]))
@@ -397,7 +410,8 @@ def _excel(grids, school_name: str = "", free_plan: bool = False, branded: bool 
                     lines_needed = max(lines_needed, lines)
                 elif cell["exists"] and meta["mode"] == "teacher":
                     c.value = "Free"
-                    c.font = Font(name="Calibri", size=9, color="A3A3A3")
+                    look(c, f"free{stripe}", fill=fill(stripe), alignment=centre, border=border,
+                         font=Font(name="Calibri", size=9, color="A3A3A3"))
             ws.row_dimensions[r].height = max(40, lines_needed * 14 + 10)
 
         # Outer frame round the whole table
@@ -617,6 +631,37 @@ def _pdf(grids, n_days: int, school_name: str = "", free_plan: bool = False, bra
     lesson_many = ParagraphStyle("LM", parent=lesson, fontSize=9, leading=11)
     free = ParagraphStyle("F", parent=lesson, textColor=_FAINT)
     break_style = ParagraphStyle("B", fontName=font_italic, fontSize=10, leading=12, textColor=_GREEN, alignment=1)
+    scaled_styles: dict = {}
+
+    def scaled(base, scale):
+        """The lesson style at a smaller size - one object per size, so the
+        parse cache above recognises it."""
+        key = (base.name, scale)
+        if key not in scaled_styles:
+            scaled_styles[key] = ParagraphStyle(f"{base.name}{scale}", parent=base, fontSize=base.fontSize * scale,
+                                                leading=base.leading * scale)
+        return scaled_styles[key]
+
+    # A school's pages repeat the same cells hundreds of times ("Mathematics /
+    # Mr Rao" every day in every section): each distinct one is parsed and
+    # measured once and reused - parsing was most of a big school's export.
+    parsed: dict = {}
+    measured: dict = {}
+
+    def P(text, style):  # noqa: N802 - stands in for Paragraph
+        key = (text, id(style))
+        frags = parsed.get(key)
+        if frags is None:
+            para = Paragraph(text, style)
+            parsed[key] = para.frags
+            return para
+        return Paragraph(text, style, frags=list(frags))
+
+    def height(para, text, style, width):
+        key = (text, id(style), width)
+        if key not in measured:
+            measured[key] = para.wrap(width, 10_000)[1]
+        return measured[key]
 
     usable_w = _PAGE[0] - 2 * _MARGIN_X - 12  # frame padding, so the table lines up with the heading
     period_w = 2.6 * cm
@@ -637,7 +682,7 @@ def _pdf(grids, n_days: int, school_name: str = "", free_plan: bool = False, bra
 
         cells_rows = meta["cells"]
         days_header = rows[0][1:]
-        table_rows = [[Paragraph("Period", head_cell)] + [Paragraph(_esc(d), head_cell) for d in days_header]]
+        table_rows = [[P("Period", head_cell)] + [P(_esc(d), head_cell) for d in days_header]]
         style = [
             ("FONTNAME", (0, 0), (-1, -1), font),
             ("BACKGROUND", (0, 0), (-1, 0), _INK),
@@ -665,7 +710,7 @@ def _pdf(grids, n_days: int, school_name: str = "", free_plan: bool = False, bra
             teaching_index = 0
             for r_i, row in enumerate(cells_rows, start=1):
                 if row["is_break"]:
-                    body.append(["", Paragraph(_esc(row["label"]), break_style)] + [""] * (n_days - 1))
+                    body.append(["", P(_esc(row["label"]), break_style)] + [""] * (n_days - 1))
                     row_style.extend([
                         ("SPAN", (1, r_i), (-1, r_i)),
                         ("BACKGROUND", (0, r_i), (-1, r_i), _GREEN_TINT),
@@ -674,7 +719,7 @@ def _pdf(grids, n_days: int, school_name: str = "", free_plan: bool = False, bra
                     continue
 
                 need = 0.0
-                out = [Paragraph(_esc(row["label"]), period_cell)]
+                out = [P(_esc(row["label"]), period_cell)]
                 for cell in row["cells"]:
                     parts = []
                     many = len(cell["lessons"]) > 1
@@ -690,17 +735,16 @@ def _pdf(grids, n_days: int, school_name: str = "", free_plan: bool = False, bra
                         parts.append(piece)
                     if parts:
                         base = lesson_many if many else lesson
-                        style_here = base if scale == 1 else ParagraphStyle(
-                            f"{base.name}{scale}", parent=base, fontSize=base.fontSize * scale,
-                            leading=base.leading * scale)
-                        para = Paragraph("<br/>".join(parts), style_here)
+                        style_here = base if scale == 1 else scaled(base, scale)
+                        text = "<br/>".join(parts)
+                        para = P(text, style_here)
                         out.append(para)
                         # Measured, not estimated: the height the text really takes
                         # at this column's width, wrapping included, so the row grows
                         # to fit and nothing spills over the cell edge.
-                        need = max(need, para.wrap(day_w - 12, 10_000)[1])
+                        need = max(need, height(para, text, style_here, day_w - 12))
                     elif cell["exists"] and meta["mode"] == "teacher":
-                        out.append(Paragraph("Free", free))
+                        out.append(P("Free", free))
                     else:
                         out.append("")
                 body.append(out)
@@ -767,9 +811,9 @@ def _free_plan(db: Session, timetable: Timetable) -> bool:
     return school is not None and not plans.clean_exports(school)
 
 
-def _school_grids_with_meta(data: dict) -> list:
+def _school_grids_with_meta(data: dict, only: dict | None = None) -> list:
     kinds = []
-    for cg in data["class_groups"]:
+    for cg in (c for c in data["class_groups"] if _keep(only, "sections", c.id)):
         if _has_content(_grid_rows(data, data["entries_by_class_period"], cg.id, mode="section")):
             ct = data["teachers_by_id"].get(cg.class_teacher_id) if cg.class_teacher_id else None
             # The class teacher under the heading: for whoever reads it, and
@@ -777,10 +821,10 @@ def _school_grids_with_meta(data: dict) -> list:
             # knows who it is.
             kinds.append((_class_group_label(cg), f"Class timetable  ·  Class teacher: {ct.name}" if ct else
                           "Class timetable", data["entries_by_class_period"], cg.id, "section"))
-    for t in data["teachers"]:
+    for t in (x for x in data["teachers"] if _keep(only, "teachers", x.id)):
         if _has_content(_grid_rows(data, data["entries_by_teacher_period"], t.id, mode="teacher")):
             kinds.append((t.name, "Teaching schedule", data["entries_by_teacher_period"], t.id, "teacher"))
-    return _with_pdf_meta(data, _school_grids(data), kinds)
+    return _with_pdf_meta(data, _school_grids(data, only), kinds)
 
 
 def _student_grids_with_meta(data: dict, class_group: ClassGroup, combinations) -> list:
@@ -802,14 +846,17 @@ def _branding(db: Session, timetable: Timetable, branded: bool) -> dict:
     return {"free_plan": free, "branded": branded or free}
 
 
-def build_excel(db: Session, timetable: Timetable, branded: bool = True) -> bytes:
+def build_excel(db: Session, timetable: Timetable, branded: bool = True, only: dict | None = None) -> bytes:
+    """The whole school, or `only` the chosen sections and teachers."""
     data = _load_grid_data(db, timetable)
-    return _excel(_school_grids_with_meta(data), _school_name(db, timetable), **_branding(db, timetable, branded))
+    return _excel(_school_grids_with_meta(data, only), _school_name(db, timetable), **_branding(db, timetable, branded))
 
 
-def build_pdf(db: Session, timetable: Timetable, branded: bool = True) -> bytes:
+def build_pdf(db: Session, timetable: Timetable, branded: bool = True, only: dict | None = None) -> bytes:
+    """The whole school, or `only` the chosen sections and teachers."""
     data = _load_grid_data(db, timetable)
-    return _pdf(_school_grids_with_meta(data), len(data["days"]), _school_name(db, timetable), **_branding(db, timetable, branded))
+    return _pdf(_school_grids_with_meta(data, only), len(data["days"]), _school_name(db, timetable),
+                **_branding(db, timetable, branded))
 
 
 def build_student_excel(db: Session, timetable: Timetable, class_group: ClassGroup, combinations, branded: bool = True) -> bytes:

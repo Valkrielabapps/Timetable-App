@@ -28,6 +28,7 @@ import { useEntitlements } from '../hooks/useEntitlements'
 import ReplaceTeacherDialog from './ReplaceTeacherDialog'
 import Workspace from './timetable/Workspace'
 import PlainView from './timetable/PlainView'
+import ExportDialog from './timetable/ExportDialog'
 import { buildRows, sectionTitle } from './timetable/lessonLogic'
 import './timetable/workspace.css'
 import InfoTip from './InfoTip'
@@ -90,7 +91,7 @@ export default function TimetableTab({
   const [selectedTeacherId, setSelectedTeacherId] = useState(sortedTeachers[0]?.id ?? null)
   const sections = useMemo(() => sortSections(classGroups), [classGroups])
   const [plain, setPlain] = useState({ kind: 'section', id: classGroup?.id ?? null })
-  const [menu, setMenu] = useState(null) // null | 'generate' | 'export' | 'edit'
+  const [menu, setMenu] = useState(null) // null | 'generate' | 'export'
   const [drawer, setDrawer] = useState(null) // null | 'rules' | 'freeze'
   const [freezeTab, setFreezeTab] = useState('sections') // 'sections' | 'subjects'
   const [flashEntry, setFlashEntry] = useState(null)
@@ -123,9 +124,12 @@ export default function TimetableTab({
 
   // The school's current version, or a generation still running; a failure
   // after the current version is reported beside it, not instead of it.
-  const { data: timetableList = [] } = useTimetables(schoolId)
+  const { data: timetableList = [], isLoading: loadingList } = useTimetables(schoolId)
   const { shownId, failure: failedVersion, current: currentVersion } = pickVersions(timetableList)
-  const { data: timetable = null } = useTimetable(shownId)
+  const { data: timetable = null, isLoading: loadingShown } = useTimetable(shownId)
+  // Still on its way: a spinner, never "No timetable yet" with a Generate
+  // button beside a timetable that just hasn't arrived.
+  const loadingTimetable = loadingList || (shownId != null && loadingShown)
   const { data: failureTimetable = null } = useTimetable(failedVersion?.id ?? null)
   const versionActions = useVersionActions(schoolId)
 
@@ -202,18 +206,18 @@ export default function TimetableTab({
     }
     setWatermark(next)
   }
-  // The typed edit. commandFeedback says what actually happened, since there's
-  // no visual drag to watch this time.
-  const [commandText, setCommandText] = useState('')
-  const [commandSubmitting, setCommandSubmitting] = useState(false)
-  const [commandFeedback, setCommandFeedback] = useState(null) // { ok: bool, text: string } | null
 
-  async function handleExport(format) {
+  // The export dialog (whole school, part of it, or chosen classes and
+  // teachers), open with this format chosen - null when closed.
+  const [exportDialog, setExportDialog] = useState(null)
+
+  async function handleExport(format, selection = {}) {
     if (exporting) return
     setExporting(format)
     setMenu(null)
     try {
-      await api.downloadTimetableExport(timetable.id, format, { watermark })
+      await api.downloadTimetableExport(timetable.id, format, { watermark, ...selection })
+      setExportDialog(null)
     } catch (err) {
       setError(err.message)
     } finally {
@@ -283,24 +287,6 @@ export default function TimetableTab({
       await versionActions.open(id)
     } catch (err) {
       setError(err.message)
-    }
-  }
-
-  async function handleEditCommand(e) {
-    e.preventDefault()
-    const text = commandText.trim()
-    if (!text) return
-    setCommandSubmitting(true)
-    setCommandFeedback(null)
-    try {
-      const result = await api.editTimetableByCommand(timetable.id, text)
-      applyEntryUpdates(result)
-      setCommandFeedback({ ok: true, text: result.description })
-      setCommandText('')
-    } catch (err) {
-      setCommandFeedback({ ok: false, text: err.message })
-    } finally {
-      setCommandSubmitting(false)
     }
   }
 
@@ -445,8 +431,10 @@ export default function TimetableTab({
             )}
             {!readOnly && (
               <div className="tw-menuwrap">
-                <button type="button" data-testid="generate-btn" className="tw-btn tw-primary" disabled={isGenerating} onClick={() => setMenu(menu === 'generate' ? null : 'generate')}>
-                  {isGenerating ? 'Generating…' : 'Generate timetable ▾'}
+                <button type="button" data-testid="generate-btn" className="tw-btn tw-primary" disabled={isGenerating}
+                  aria-label={isGenerating ? 'Generating…' : 'Generate timetable ▾'} title="Generate timetable"
+                  onClick={() => setMenu(menu === 'generate' ? null : 'generate')}>
+                  {isGenerating ? 'Generating…' : 'Generate ▾'}
                 </button>
                 {menu === 'generate' && (
                   <div className="tw-menu">
@@ -492,10 +480,14 @@ export default function TimetableTab({
               </button>
             )}
             {/* Everything from here on sits on the right, together - also when the
-                toolbar wraps onto a second line (Edit and Export never end up
-                alone on the left). */}
+                toolbar wraps onto a second line (Export never ends up alone on
+                the left). */}
             <div className="tw-right">
-            {solved && <span className="tw-count" data-testid="lessons-placed">{placedLessons} of {totalLessons} lessons placed</span>}
+            {solved && (
+              <span className="tw-count" data-testid="lessons-placed" title={`${placedLessons} of ${totalLessons} lessons placed`}>
+                {placedLessons}/{totalLessons} placed
+              </span>
+            )}
             {/* The plan has changed since this timetable was made: a button, not a
                 bar above the grid, so the workspace keeps its height. */}
             {solved && !readOnly && changes.length > 0 && (
@@ -509,46 +501,25 @@ export default function TimetableTab({
                 ⚠ Plan changed ({changes.length})
               </button>
             )}
-            <button
-              type="button"
-              className={`tw-btn${problems || setupErrors.length ? ' tw-alert' : ''}`}
-              onClick={() => setDrawer(drawer === 'rules' ? null : 'rules')}
-            >
-              {problems ? `! ${problems} rule${problems > 1 ? 's' : ''} broken` : setupErrors.length ? `! ${setupErrors.length} setup problem${setupErrors.length > 1 ? 's' : ''}` : 'No rules broken'}
-              {/* Preferences give way by design, so they're counted calmly, never in red. */}
-              {!problems && !setupErrors.length && unmetPreferences.length > 0 && ` · ${unmetPreferences.length} preference${unmetPreferences.length > 1 ? 's' : ''} not met`}
-            </button>
+            {(() => {
+              const head = problems ? `! ${problems} rule${problems > 1 ? 's' : ''} broken`
+                : setupErrors.length ? `! ${setupErrors.length} setup problem${setupErrors.length > 1 ? 's' : ''}` : 'No rules broken'
+              // Preferences give way by design, so they're counted calmly, never in red.
+              const prefs = !problems && !setupErrors.length && unmetPreferences.length > 0
+                ? `${unmetPreferences.length} preference${unmetPreferences.length > 1 ? 's' : ''}` : ''
+              const full = prefs ? `${head} · ${prefs} not met` : head
+              return (
+                <button type="button" className={`tw-btn${problems || setupErrors.length ? ' tw-alert' : ''}`}
+                  aria-label={full} title={full} onClick={() => setDrawer(drawer === 'rules' ? null : 'rules')}>
+                  {prefs ? `${head} · ${prefs}` : head}
+                </button>
+              )
+            })()}
             {solved && (
               <button type="button" className="tw-btn" onClick={() => setDrawer(drawer === 'freeze' ? null : 'freeze')}>❄ Freezing</button>
             )}
             {solved && !readOnly && (
-              <button type="button" className="tw-btn" onClick={() => setReplaceOpen(true)}>Replace a teacher</button>
-            )}
-            {solved && !readOnly && (
-              <div className="tw-menuwrap">
-                <button type="button" className="tw-btn" aria-label="Describe an edit" title="Describe an edit in words" onClick={() => setMenu(menu === 'edit' ? null : 'edit')}>✦ Edit</button>
-                {menu === 'edit' && (
-                  <div className="tw-menu tw-menu-right" style={{ width: 340, padding: 8 }}>
-                    <form onSubmit={handleEditCommand} style={{ display: 'flex', gap: 6 }}>
-                      <input
-                        autoFocus
-                        value={commandText}
-                        onChange={(e) => setCommandText(e.target.value)}
-                        placeholder="Move Maths to period 2 on Wednesday"
-                        aria-label="Describe an edit"
-                        className="tw-btn"
-                        style={{ flex: 1, minWidth: 0 }}
-                      />
-                      <button disabled={commandSubmitting} className="tw-btn tw-primary" style={{ width: 'auto' }}>
-                        {commandSubmitting ? 'Applying…' : 'Apply'}
-                      </button>
-                    </form>
-                    {commandFeedback && (
-                      <p style={{ marginTop: 6, fontSize: 12, color: commandFeedback.ok ? '#047857' : '#b91c1c' }}>{commandFeedback.text}</p>
-                    )}
-                  </div>
-                )}
-              </div>
+              <button type="button" className="tw-btn" aria-label="Replace a teacher" title="Replace a teacher" onClick={() => setReplaceOpen(true)}>Replace teacher</button>
             )}
             {solved && (
               <div className="tw-menuwrap">
@@ -557,8 +528,12 @@ export default function TimetableTab({
                 </button>
                 {menu === 'export' && (
                   <div className="tw-menu tw-menu-right">
-                    <button type="button" disabled={!!exporting} onClick={() => handleExport('pdf')}>PDF</button>
-                    <button type="button" disabled={!!exporting} onClick={() => handleExport('xlsx')}>Excel</button>
+                    <button type="button" disabled={!!exporting} onClick={() => { setMenu(null); setExportDialog('pdf') }}>
+                      <b>PDF…</b><small>Whole school, part of it, or chosen classes and teachers</small>
+                    </button>
+                    <button type="button" disabled={!!exporting} onClick={() => { setMenu(null); setExportDialog('xlsx') }}>
+                      <b>Excel…</b><small>The same choices, as a spreadsheet</small>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -581,6 +556,19 @@ export default function TimetableTab({
           </div>
         )}
       </div>
+
+      {exportDialog && solved && (
+        <ExportDialog
+          schoolId={schoolId}
+          sections={sections}
+          teachers={sortedTeachers}
+          entries={timetable.entries}
+          initialFormat={exportDialog}
+          busy={!!exporting}
+          onExport={handleExport}
+          onClose={() => setExportDialog(null)}
+        />
+      )}
 
       {replaceOpen && (
         <ReplaceTeacherDialog
@@ -610,7 +598,12 @@ export default function TimetableTab({
             </div>
           </div>
           <div className="tw-desktop" style={{ height: '100%', minHeight: 0 }}>
-            {isGenerating ? (
+            {loadingTimetable ? (
+              <div className="tw-empty" style={{ height: '100%' }} role="status" aria-live="polite" data-testid="timetable-loading">
+                <div className="tw-spin" aria-hidden="true" />
+                <p>Loading the timetable…</p>
+              </div>
+            ) : isGenerating ? (
               <div className="tw-empty" style={{ height: '100%' }}>
                 <div className="tw-spin" />
                 <p>Solving the schedule. This runs in the background, so it&rsquo;s safe to keep working elsewhere and come back.</p>

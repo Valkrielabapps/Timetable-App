@@ -1816,6 +1816,61 @@ _EXPORT_CONTENT_TYPES = {
 }
 
 
+def _ids(text: str | None) -> set[int]:
+    """"3,7,12" -> {3, 7, 12}; anything that isn't a number is ignored."""
+    return {int(x) for x in (text or "").split(",") if x.strip().isdigit()}
+
+
+def _export_selection(db: Session, timetable: Timetable, sections: str | None, teachers: str | None,
+                      categories: str | None, parts: str | None) -> tuple[dict | None, str]:
+    """Which pages an export holds, and a name for the file. Nothing chosen:
+    the whole school (None). A school category ("primary", "middle"...) adds
+    its sections and every teacher who teaches them or is their class teacher.
+    `parts` keeps only class timetables ("classes") or teacher timetables
+    ("teachers"); both by default."""
+    from app.services.school_categories import CATEGORY_KEYS, CATEGORY_LABELS, category_of
+
+    want_sections, want_teachers = _ids(sections), _ids(teachers)
+    cats = [c for c in (categories or "").split(",") if c in CATEGORY_KEYS]
+    parts = parts if parts in ("classes", "teachers") else "both"
+    if not (want_sections or want_teachers or cats) and parts == "both":
+        return None, ""
+
+    school = db.get(School, timetable.school_id)
+    all_sections = db.query(ClassGroup).filter(ClassGroup.school_id == timetable.school_id).all()
+    all_teachers = {t.id for t in db.query(Teacher.id).filter(Teacher.school_id == timetable.school_id)}
+    whole = not (want_sections or want_teachers or cats)
+    if whole:
+        want_sections, want_teachers = {c.id for c in all_sections}, set(all_teachers)
+    if cats:
+        overrides = (school.grade_categories if school else None) or {}
+        in_cats = {c.id for c in all_sections if category_of(c.grade, overrides) in cats}
+        want_sections |= in_cats
+        want_teachers |= {e.teacher_id for e in timetable.entries if e.class_group_id in in_cats and e.teacher_id}
+        want_teachers |= {c.class_teacher_id for c in all_sections if c.id in in_cats and c.class_teacher_id}
+    sections_here = {c.id for c in all_sections}
+    only = {"sections": want_sections & sections_here if parts != "teachers" else set(),
+            "teachers": want_teachers & all_teachers if parts != "classes" else set()}
+    if not (only["sections"] or only["teachers"]):
+        raise HTTPException(status_code=400, detail="Nothing to export: choose at least one class or teacher.")
+    if cats and not _ids(sections) and not _ids(teachers):
+        name = "_".join(CATEGORY_LABELS[c] for c in cats)
+    elif whole:
+        name = "whole_school"
+    elif len(only["sections"]) + len(only["teachers"]) == 1:
+        if only["sections"]:
+            cg = next(c for c in all_sections if c.id in only["sections"])
+            name = f"{cg.grade}_{cg.name}" if cg.grade else cg.name
+        else:
+            name = db.get(Teacher, next(iter(only["teachers"]))).name
+    else:
+        name = "selection"
+    if parts != "both":
+        name += f"_{parts}"
+    safe = "".join(ch if ch.isalnum() else "_" for ch in name).strip("_") or "selection"
+    return only, safe
+
+
 @router.get("/{timetable_id}/export")
 def export_timetable(
     timetable_id: int,
@@ -1824,6 +1879,12 @@ def export_timetable(
     student_combinations: bool = False,
     # False leaves the Rivelle name off the page - a paid-plan option.
     branding: bool = True,
+    # Part of the school only: section ids, teacher ids, school categories
+    # (comma-separated), and which kind of page - see _export_selection.
+    sections: str | None = None,
+    teachers: str | None = None,
+    categories: str | None = None,
+    parts: str | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1880,9 +1941,10 @@ def export_timetable(
         safe = "".join(c if c.isalnum() else "_" for c in label).strip("_") or "section"
         filename = f"student_timetables_{safe}.{format}"
     else:
+        only, scope = _export_selection(db, timetable, sections, teachers, categories, parts)
         build = build_excel if format == "xlsx" else build_pdf
-        content = build(db, timetable, branded=branding)
-        filename = f"timetable_{timetable_id}.{format}"
+        content = build(db, timetable, branded=branding, only=only)
+        filename = f"timetable_{scope}.{format}" if scope else f"timetable_{timetable_id}.{format}"
     return Response(
         content=content,
         media_type=_EXPORT_CONTENT_TYPES[format],

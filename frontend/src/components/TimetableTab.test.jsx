@@ -8,6 +8,7 @@ vi.mock('../api', () => ({
   api: {
     acceptCompromise: vi.fn(() => Promise.resolve()),
     downloadTimetableExport: vi.fn(() => Promise.resolve()),
+    getGradeCategories: vi.fn(() => Promise.resolve([])),
     downloadStudentTimetables: vi.fn(() => Promise.resolve()),
     suggestMove: vi.fn(),
     moveChain: vi.fn(),
@@ -27,8 +28,8 @@ vi.mock('../hooks/useSchoolData', () => ({
   usePlanChanges: () => ({ data: m.planChanges }),
   useRefreshAll: () => () => {},
   useSetupCheck: () => ({ data: m.check, isLoading: false }),
-  useTimetables: () => ({ data: m.list }),
-  useTimetable: (id) => ({ data: id != null ? m.timetable : null }),
+  useTimetables: () => ({ data: m.list, isLoading: !!m.loadingList }),
+  useTimetable: (id) => ({ data: id != null && !m.loadingShown ? m.timetable : null, isLoading: id != null && !!m.loadingShown }),
   useGenerateTimetable: () => ({ generate: m.generate, isGenerating: false }),
   useApplyEntryUpdates: () => m.apply,
   useElectiveBlocks: () => ({ data: m.blocks }),
@@ -105,7 +106,7 @@ const openRules = () => fireEvent.click(screen.getByRole('button', { name: /rule
 
 beforeEach(() => {
   Object.assign(m, {
-    timetable: null, planChanges: null, list: [], frozen: [], subjectFreezes: [], blocks: [], rooms: [], lessons: [physicsA, physicsB], check: null,
+    timetable: null, planChanges: null, list: [], loadingList: false, loadingShown: false, frozen: [], subjectFreezes: [], blocks: [], rooms: [], lessons: [physicsA, physicsB], check: null,
     entitlements: undefined, forecast: null,
     generate: vi.fn(() => Promise.resolve()), setFrozen: vi.fn(() => Promise.resolve()), blank: vi.fn(() => Promise.resolve()),
     open: vi.fn(() => Promise.resolve()), apply: vi.fn(),
@@ -114,6 +115,34 @@ beforeEach(() => {
     },
   })
   vi.clearAllMocks()
+})
+
+describe('opening the tab', () => {
+  it('shows a spinner while the list of versions is still loading, never "No timetable yet"', () => {
+    m.loadingList = true
+    renderTab()
+    expect(screen.getByTestId('timetable-loading')).toHaveTextContent('Loading the timetable…')
+    expect(screen.queryByText('No timetable yet for this school.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start with a blank timetable' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the spinner while the version itself is on its way, then shows it', () => {
+    useTimetable()
+    m.loadingShown = true
+    const { rerender } = renderTab()
+    expect(screen.getByTestId('timetable-loading')).toBeInTheDocument()
+    m.loadingShown = false
+    rerender(<TimetableTab schoolId={1} classGroup={A} classGroups={sections} teachers={[george, susan]} subjects={subjects}
+      periods={periods} constraints={[]} />)
+    expect(screen.queryByTestId('timetable-loading')).not.toBeInTheDocument()
+    expect(teacherBoard('Mr George')).toBeInTheDocument()
+  })
+
+  it('says there is no timetable only once it knows there is none', () => {
+    renderTab()
+    expect(screen.queryByTestId('timetable-loading')).not.toBeInTheDocument()
+    expect(screen.getByText('No timetable yet for this school.')).toBeInTheDocument()
+  })
 })
 
 describe('the workspace', () => {
@@ -875,7 +904,7 @@ describe('plain view', () => {
     renderTab({ readOnly: true })
     expect(document.querySelector('.tw-work')).toBeNull()
     expect(document.querySelectorAll('.tw-plainbox')).toHaveLength(3)
-    for (const name of [/Generate timetable/, 'Workspace', 'Undo', 'Freeze', /✦ Edit|Describe an edit/]) {
+    for (const name of [/Generate timetable/, 'Workspace', 'Undo', 'Freeze']) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
     expect(screen.getByRole('combobox', { name: 'Version' })).toBeDisabled()
@@ -1008,8 +1037,10 @@ describe('exporting', () => {
     useTimetable()
     renderTab()
     openExport()
-    fireEvent.click(screen.getByRole('button', { name: 'Excel' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Excel…/ }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Export the timetable' })).getByRole('button', { name: 'Download Excel' }))
     await waitFor(() => expect(api.downloadTimetableExport).toHaveBeenCalledWith(1, 'xlsx', { watermark: true }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Export the timetable' })).not.toBeInTheDocument())
   })
 
   it('can be turned off on a paid plan', async () => {
@@ -1017,7 +1048,8 @@ describe('exporting', () => {
     renderTab()
     openExport()
     fireEvent.click(screen.getByRole('checkbox', { name: /Rivelle watermark/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'PDF' }))
+    fireEvent.click(screen.getByRole('button', { name: /^PDF…/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Download PDF' }))
     await waitFor(() => expect(api.downloadTimetableExport).toHaveBeenCalledWith(1, 'pdf', { watermark: false }))
   })
 
@@ -1040,22 +1072,9 @@ describe('exporting', () => {
     api.downloadTimetableExport.mockRejectedValueOnce(new Error('Export failed'))
     renderTab()
     openExport()
-    fireEvent.click(screen.getByRole('button', { name: 'PDF' }))
+    fireEvent.click(screen.getByRole('button', { name: /^PDF…/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Download PDF' }))
     expect(await screen.findByText('Export failed')).toBeInTheDocument()
-  })
-})
-
-describe('describing an edit', () => {
-  it('applies it and says what happened', async () => {
-    useTimetable()
-    api.editTimetableByCommand.mockResolvedValue({ description: 'Moved Maths', entries: [] })
-    renderTab()
-    fireEvent.click(screen.getByRole('button', { name: 'Describe an edit' }))
-    fireEvent.change(screen.getByRole('textbox', { name: 'Describe an edit' }), { target: { value: 'Move Maths' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
-    expect(await screen.findByText('Moved Maths')).toBeInTheDocument()
-    expect(api.editTimetableByCommand).toHaveBeenCalledWith(1, 'Move Maths')
-    expect(m.apply).toHaveBeenCalledTimes(1)
   })
 })
 

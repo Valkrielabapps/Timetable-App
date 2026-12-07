@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { api } from '../api'
 import { keys } from '../queryClient'
+import { pickVersions } from '../lib/versions'
 
 /**
  * Per-resource data hooks.
@@ -123,6 +124,29 @@ export function useTimetable(timetableId) {
     // applied by useApplyEntryUpdates below.
     staleTime: (query) => (query.state.data?.status === 'generating' ? 0 : 30_000),
   })
+}
+
+/**
+ * Fetches the school's timetable list and the version the Timetable tab will
+ * show, into the cache, as soon as the school is opened - so the tab usually
+ * has it before anyone clicks there, instead of two requests one after the
+ * other once they do. Same keys and freshness as useTimetables/useTimetable.
+ */
+export async function prefetchCurrentTimetable(queryClient, schoolId) {
+  if (schoolId == null) return
+  try {
+    const list = await queryClient.fetchQuery({
+      queryKey: keys.timetables(schoolId), queryFn: () => api.listTimetables(schoolId), staleTime: 5 * 60_000,
+    })
+    const { shownId } = pickVersions(list)
+    if (shownId != null) {
+      await queryClient.prefetchQuery({
+        queryKey: keys.timetable(shownId), queryFn: () => api.getTimetable(shownId), staleTime: 30_000,
+      })
+    }
+  } catch {
+    // Only a head start: the tab fetches it itself if this didn't work.
+  }
 }
 
 export function useGenerateTimetable(schoolId) {

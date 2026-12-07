@@ -40,7 +40,7 @@ import SetupProgressBar from './components/SetupProgressBar'
 import { useSetupProgress } from './hooks/useSetupProgress'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { useTimetables } from './hooks/useSchoolData'
+import { prefetchCurrentTimetable, useTimetables } from './hooks/useSchoolData'
 import { pickVersions } from './lib/versions'
 import { pageFromLocation } from './lib/sitePages'
 import InfoTip from './components/InfoTip'
@@ -305,8 +305,10 @@ function App() {
 
   useEffect(() => {
     if (!selectedSchoolId) return
-    // So Setup's week structure is already there the first time it's opened.
+    // So Setup's week structure is already there the first time it's opened,
+    // and the timetable by the time the Timetable tab is.
     prefetchTimetableStructure(selectedSchoolId)
+    prefetchCurrentTimetable(queryClient, selectedSchoolId)
     setSchoolDataReady(false)
     loadSchoolData(selectedSchoolId)
   }, [selectedSchoolId])

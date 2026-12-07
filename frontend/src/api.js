@@ -125,7 +125,9 @@ async function downloadFile(path, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  // The server's name for the file when it gives one ("timetable_Primary.pdf").
+  const given = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+  a.download = given ? given[1] : filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -517,11 +519,18 @@ export const api = {
   // above for why this can't just be a plain <a href> anymore.
   // `{ watermark: false }` leaves the Rivelle name off (paid plans only;
   // a Free school gets a 402, which opens the upgrade prompt).
-  downloadTimetableExport: (id, format, { watermark = true } = {}) =>
-    downloadFile(
-      `/timetables/${id}/export?format=${format}${watermark ? "" : "&branding=false"}`,
-      `timetable_${id}.${format}`,
-    ),
+  // Part of the school only: `sections` and `teachers` (ids), `categories`
+  // ("primary", "middle"...: their classes and the teachers who teach them),
+  // `parts` ("classes" or "teachers" only). Nothing given: the whole school.
+  downloadTimetableExport: (id, format, { watermark = true, sections, teachers, categories, parts } = {}) => {
+    const q = new URLSearchParams({ format });
+    if (!watermark) q.set("branding", "false");
+    if (sections?.length) q.set("sections", sections.join(","));
+    if (teachers?.length) q.set("teachers", teachers.join(","));
+    if (categories?.length) q.set("categories", categories.join(","));
+    if (parts) q.set("parts", parts);
+    return downloadFile(`/timetables/${id}/export?${q}`, `timetable_${id}.${format}`);
+  },
   // One timetable per combination of elective choices, for one section - what
   // each student actually attends.
   downloadStudentTimetables: (id, format, classGroupId, sectionLabel, { watermark = true } = {}) =>
