@@ -5,6 +5,8 @@
   setup_error        a setup-check problem certain to stop generation
   support_request    the school pressed "Send to Rivelle support"
   sam_feedback       an answer from Sam marked as wrong, unclear or unhelpful
+  import_failed      last year's timetable or a plan file that couldn't be read (with what a
+                     scan or photo was read as, so it can be looked into)
 
 Failed generations and support requests carry a snapshot of the school's
 whole setup at that moment (see snapshot below), so a problem can be

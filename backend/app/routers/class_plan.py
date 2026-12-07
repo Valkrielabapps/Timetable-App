@@ -17,8 +17,8 @@ from app.core.database import get_db
 from app.models.user import User
 from app.core.rate_limit import check_ai_quota
 from app.models.school import School
-from app.services import class_plan, plans
-from app.services.smart_import import needs_ai_reading
+from app.services import class_plan, plans, problem_log
+from app.services.smart_import import needs_ai_reading, transcription_summary
 from app.services.uploads import read_upload
 
 router = APIRouter(prefix="/api/class-plan", tags=["class plan"])
@@ -45,6 +45,11 @@ async def preview_plan(
     try:
         return class_plan.build_preview(db, school_id, file.filename, content, staff_file=staff)
     except ValueError as exc:
+        # On the admin page: which file, and for a scan or photo what it was
+        # read as - the one thing that can't be seen from outside.
+        problem_log.record("import_failed", f"{file.filename}: {exc}", school_id=school_id, user_id=current_user.id,
+                           detail={"file": file.filename, "message": str(exc),
+                                   "read_as": transcription_summary(content) if needs_ai_reading(file.filename) else None})
         raise HTTPException(status_code=400, detail=str(exc))
 
 

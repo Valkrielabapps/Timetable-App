@@ -444,6 +444,25 @@ def test_a_scan_of_several_pages_is_read_a_page_at_a_time(monkeypatch):
     assert [(s["label"], len(s["lessons"])) for s in r["sections"]] == [("Class I A", 24), ("Class I B", 24)]
 
 
+def test_a_scan_that_cant_be_read_is_on_the_admin_page_with_what_it_was_read_as(client, monkeypatch):
+    from app.models.problems import ProblemEvent
+
+    sid, h = _school(client)
+    monkeypatch.setattr(smart_import.LiveAI, "transcribe",
+                        lambda self, c, m: [{"title": "page 1", "lines_above": ["A NOTICE"], "rows": [["Dear parents"]]}])
+    smart_import._TRANSCRIBED.clear()
+    r = client.post("/api/class-plan/preview", data={"school_id": sid},
+                    files={"file": ("notice.png", b"\x89PNG not really", "image/png")}, headers=h)
+    assert r.status_code == 400
+    db = SessionLocal()
+    try:
+        (row,) = db.query(ProblemEvent).filter_by(school_id=sid, kind="import_failed").all()
+        assert row.detail["file"] == "notice.png"
+        assert row.detail["read_as"][0]["first_rows"] == [["A NOTICE"], ["Dear parents"]]
+    finally:
+        db.close()
+
+
 def test_without_the_ai_a_pdf_says_so(client, monkeypatch):
     sid, h = _school(client)
     monkeypatch.setattr(smart_import.LiveAI, "transcribe", lambda self, c, m: None)

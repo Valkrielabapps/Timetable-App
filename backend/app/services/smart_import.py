@@ -358,6 +358,19 @@ def _pdf_pages(content: bytes) -> list[bytes]:
         return []
 
 
+def transcription_summary(content: bytes) -> list[dict] | None:
+    """What a PDF or photo was read as (from this process's last reading of
+    it), in short - each table's size and first rows - or None if it wasn't
+    read by the AI here."""
+    import hashlib
+
+    sheets = _TRANSCRIBED.get(hashlib.sha256(content).hexdigest())
+    if not sheets:
+        return None
+    return [{"table": t, "rows": len(rows), "columns": max((len(r) for r in rows), default=0),
+             "first_rows": [[str(c)[:24] for c in r[:14]] for r in rows[:8]]} for t, rows in sheets[:6]]
+
+
 def needs_ai_reading(filename: str) -> bool:
     """A PDF or a photo: only the AI can read it."""
     return any((filename or "").lower().endswith(ext) for ext in _MEDIA)
@@ -420,7 +433,7 @@ def transcribe(filename: str, content: bytes, ai=None) -> list[tuple[str, list[l
             sheets.append((str(t.get("title") or f"table {n}")[:60], above + rows))
     # What the reading gave, in short, so a file that still isn't understood
     # can be looked into from the log: each table's size and first rows.
-    logger.info("smart import transcription of %s: %s", filename,
+    logger.warning("smart import transcription of %s: %s", filename,
                 [(t, len(rows), max((len(r) for r in rows), default=0), [r[:6] for r in rows[:4]]) for t, rows in sheets])
     if not sheets:
         raise ValueError("Couldn't find a table in that file. If it's a photo, take it straight on, in good "

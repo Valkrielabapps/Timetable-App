@@ -14,6 +14,7 @@ export const PROBLEM_KINDS = {
   setup_error: 'Setup problem',
   support_request: 'Sent to support',
   sam_feedback: 'Sam answer flagged',
+  import_failed: 'Import not read',
 }
 
 const STATUSES = [
@@ -197,6 +198,7 @@ function ProblemDetail({ p }) {
   const ctx = d.context || {}
   const reasons = d.reasons || ctx.reasons
   const lines = [
+    ['File', d.file],
     ['Message', d.message],
     ['From', d.email],
     ['Where', ctx.where],
@@ -216,6 +218,21 @@ function ProblemDetail({ p }) {
             </div>
           ))}
         </dl>
+      )}
+      {Array.isArray(d.read_as) && (
+        <div className="mt-2 text-sm">
+          <div className="text-slate-500">Read from the picture as</div>
+          {d.read_as.map((t, i) => (
+            <div key={i} className="mt-1">
+              <div className="text-slate-700">
+                {t.table}: {t.rows} rows × {t.columns} columns
+              </div>
+              <pre className="mt-1 max-h-48 overflow-auto rounded bg-slate-50 p-2 text-xs text-slate-700">
+                {(t.first_rows || []).map((r) => r.map((c) => String(c).replace(/\n/g, ' / ')).join(' | ')).join('\n')}
+              </pre>
+            </div>
+          ))}
+        </div>
       )}
       {Array.isArray(reasons) && reasons.length > 1 && (
         <ol className="mt-2 list-decimal pl-5 text-sm text-slate-700">
