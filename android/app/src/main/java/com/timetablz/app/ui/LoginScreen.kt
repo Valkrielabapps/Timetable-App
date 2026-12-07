@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -33,12 +34,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.timetablz.app.R
 import com.timetablz.app.data.ApiException
 import com.timetablz.app.data.GoogleSignIn
 import com.timetablz.app.data.GoogleSignInCancelled
@@ -85,7 +88,12 @@ fun LoginScreen(session: SessionViewModel, ui: SessionUi) {
             .padding(horizontal = 24.dp, vertical = 48.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Rivelle", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Icon(
+            painter = painterResource(R.drawable.rivelle_wordmark),
+            contentDescription = "Rivelle",
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(width = 120.dp, height = 34.dp),
+        )
         Text("Sign in with your Rivelle account", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (GoogleSignIn.configured) {
             GoogleButton(onClick = ::google, busy = ui.authBusy == "google", modifier = Modifier.fillMaxWidth().padding(top = 16.dp))

@@ -572,9 +572,16 @@ def _pdf(grids, n_days: int, school_name: str = "", free_plan: bool = False, bra
         width, height = _PAGE
         canvas.saveState()
         if branded:
-            canvas.setFont(font_bold, 10)
-            canvas.setFillColor(_INK)
-            canvas.drawString(_MARGIN_X, height - 1.05 * cm, "Rivelle")
+            from app.services.brand import LOGO_PATH, LOGO_RATIO, logo_available
+            if logo_available():
+                # The logo, sitting on the same line as the school's name.
+                logo_h = 0.42 * cm
+                canvas.drawImage(LOGO_PATH, _MARGIN_X, height - 1.12 * cm, width=logo_h * LOGO_RATIO,
+                                 height=logo_h, mask="auto")
+            else:
+                canvas.setFont(font_bold, 10)
+                canvas.setFillColor(_INK)
+                canvas.drawString(_MARGIN_X, height - 1.05 * cm, "Rivelle")
         canvas.setFont(font, 9)
         canvas.setFillColor(_MUTED)
         if school_name:

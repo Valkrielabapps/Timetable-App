@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, getToken, setToken } from '../api'
 import AuthPage from './AuthPage'
+import Logo from './Logo'
 import AdminTab from './AdminTab'
 import AdminRuleEvents from './AdminRuleEvents'
 import AdminProblems from './AdminProblems'
@@ -86,8 +87,8 @@ export default function AdminPage() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-6 px-6 py-4">
-          <div className="flex items-baseline gap-2">
-            <span className="text-[17px] font-bold tracking-tight">Rivelle</span>
+          <div className="flex items-center gap-2">
+            <Logo className="h-6 text-neutral-900" />
             <span className="rounded bg-neutral-900 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white">Admin</span>
           </div>
           <nav className="flex gap-1 text-sm" aria-label="Admin sections">

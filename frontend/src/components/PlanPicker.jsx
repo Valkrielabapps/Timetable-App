@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
+import Logo from './Logo'
 
 import { EVERY_PLAN, LARGE, PLANS as PRICED, detectCurrency, largeBase, largePerSection, planPrice } from '../lib/plans'
 
@@ -107,8 +108,9 @@ export default function PlanPicker({ onChoose, onBack, onSignIn }) {
     <div className="min-h-screen bg-white text-neutral-900">
       <div className="sticky top-0 z-30 border-b border-white/10 bg-black">
         <div className="flex items-center px-8 py-4 md:px-16 lg:px-28">
-          <button onClick={onBack} className="text-[19px] font-bold tracking-tight text-white">
-            Rivelle
+          <button onClick={onBack} className="flex items-center text-white" aria-label="Rivelle Timetables home">
+            <Logo className="hidden h-7 sm:block" />
+            <Logo variant="wordmark" className="h-7 sm:hidden" />
           </button>
           <div className="ml-auto flex items-center gap-6">
             <button onClick={onSignIn} className="text-[15px] font-medium text-neutral-300 hover:text-white">

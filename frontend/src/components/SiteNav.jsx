@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getToken } from '../api'
+import Logo from './Logo'
 
 /**
  * The public site's top bar - the same one on the homepage and every page
@@ -43,8 +44,11 @@ export default function SiteNav({ current = null, signedIn, onGetStarted, onSign
     <div className="sticky top-0 z-30 border-b border-white/10 bg-black">
       <div className="flex items-center px-6 py-4 md:px-10 xl:px-28">
         <div className="flex items-center gap-10">
-          <a href="/" className="whitespace-nowrap text-[19px] font-bold tracking-tight text-white">
-            Rivelle
+          <a href="/" className="flex shrink-0 items-center text-white">
+            {/* The full lockup from a tablet up; "rivelle" alone on a phone,
+                where the menu button needs the room. */}
+            <Logo className="hidden h-7 sm:block" />
+            <Logo variant="wordmark" className="h-7 sm:hidden" />
           </a>
           <nav aria-label="Site" className="hidden items-center gap-7 text-[15px] text-neutral-300 lg:flex">
             {NAV_LINKS.map((link) => (

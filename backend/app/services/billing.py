@@ -180,9 +180,13 @@ def invoice_pdf(invoice: Invoice) -> bytes:
         if extra:
             billed.append(esc(extra))
 
+    from reportlab.platypus import Image as _Image
+    from app.services.brand import LOGO_PATH, LOGO_RATIO, logo_available
+    brand = (_Image(LOGO_PATH, width=0.5 * cm * LOGO_RATIO, height=0.5 * cm, hAlign="LEFT") if logo_available()
+             else Paragraph("Rivelle", ParagraphStyle("brand", parent=bold, fontSize=13)))
     story = [
         Table(
-            [[Paragraph("Rivelle", ParagraphStyle("brand", parent=bold, fontSize=13)), Paragraph("INVOICE", ParagraphStyle("t", parent=bold, alignment=2, textColor=_MUTED))]],
+            [[brand, Paragraph("INVOICE", ParagraphStyle("t", parent=bold, alignment=2, textColor=_MUTED))]],
             colWidths=[8.25 * cm, 8.25 * cm], hAlign="LEFT",
             style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]),
         ),

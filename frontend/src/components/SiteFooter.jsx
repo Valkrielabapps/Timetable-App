@@ -1,3 +1,5 @@
+import Logo from './Logo'
+
 /**
  * The public site's footer - the same one on the homepage and every page
  * reached from it, so each page ends the same way it starts (SiteNav).
@@ -50,7 +52,9 @@ export default function SiteFooter() {
       <div className="mx-auto max-w-6xl px-6">
         <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr_1fr]">
           <div>
-            <span className="text-[17px] font-bold tracking-tight text-white">Rivelle</span>
+            <span className="block text-white">
+              <Logo className="h-6" />
+            </span>
             <p className="mt-3 max-w-[220px] text-sm leading-relaxed">
               Instant, clash-free timetables for schools and colleges.
             </p>

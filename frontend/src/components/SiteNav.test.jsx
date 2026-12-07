@@ -15,7 +15,8 @@ describe('SiteNav', () => {
       expect(screen.getByRole('link', { name: label })).toBeInTheDocument()
     }
     expect(screen.getByRole('link', { name: 'Pricing' })).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('link', { name: 'Rivelle' })).toBeInTheDocument()
+    expect(screen.getAllByRole('img', { name: 'Rivelle Timetables' }).length).toBeGreaterThan(0)
+    expect(screen.getByRole('link', { name: /Rivelle Timetables/ })).toHaveAttribute('href', '/')
   })
 
   it('offers sign in when signed out, and the app when signed in', () => {

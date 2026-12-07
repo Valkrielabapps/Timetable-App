@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,9 +23,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.timetablz.app.R
 import kotlinx.coroutines.delay
 
 /** How long the name stays up from the moment it appears, fade-in included. */
@@ -65,7 +69,12 @@ fun IntroScreen(onFinished: () -> Unit) {
                 translationY = 24f * (1f - t)
             },
         ) {
-            Text("Rivelle", color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+            Icon(
+                painter = painterResource(R.drawable.rivelle_wordmark),
+                contentDescription = "Rivelle",
+                tint = Color.White,
+                modifier = Modifier.size(width = 155.dp, height = 44.dp),
+            )
             Text(
                 "Clash-free timetables, made in minutes",
                 color = Color.White.copy(alpha = 0.6f),
