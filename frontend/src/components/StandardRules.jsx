@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import InfoTip from './InfoTip'
 
 // The tick-box rules on the Constraints page - see
@@ -158,7 +158,7 @@ export default function StandardRules({ rules, onSave, readOnly = false, subject
   )
 }
 
-/** The school's subjects as toggles: which count as demanding. Starts from the
+/** The school's subjects, as a dropdown of ticks: which count as demanding. Starts from the
  * names (Maths, Science, Social Science ...); each click is stored as an
  * addition or removal, so a subject added later is still recognised. */
 function DemandingSubjects({ subjects, setting, disabled, onChange }) {
@@ -180,28 +180,75 @@ function DemandingSubjects({ subjects, setting, disabled, onChange }) {
     onChange({ include: [...inc], exclude: [...exc] })
   }
 
+  const chosen = subjects.filter(counts)
+  const summary = chosen.length === 0 ? 'None'
+    : chosen.length <= 3 ? chosen.map((x) => x.name).join(', ')
+      : `${chosen.slice(0, 3).map((x) => x.name).join(', ')} +${chosen.length - 3} more`
+  return <DemandingDropdown subjects={subjects} counts={counts} summary={summary} count={chosen.length}
+    disabled={disabled} onToggle={toggle} />
+}
+
+/**
+ * The demanding subjects as one dropdown: what counts now, at a glance, and a
+ * list with a tick for each subject (and a search) to change it. Each tick
+ * saves at once, as the chips it replaced did.
+ */
+function DemandingDropdown({ subjects, counts, summary, count, disabled, onToggle }) {
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const box = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e) => { if (!box.current?.contains(e.target)) setOpen(false) }
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  const shown = subjects.filter((x) => x.name.toLowerCase().includes(search.trim().toLowerCase()))
   return (
-    <div className="mt-1.5">
-      <p className="text-xs text-slate-600">Counts as demanding (click to change):</p>
-      <div className="mt-1 flex flex-wrap gap-1.5" role="group" aria-label="Demanding subjects">
-        {subjects.map((s) => {
-          const on = counts(s)
-          return (
-            <button
-              key={s.id}
-              type="button"
-              aria-pressed={on}
-              disabled={disabled}
-              onClick={() => toggle(s)}
-              className={`rounded-full border px-2.5 py-0.5 text-xs ${
-                on ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-300 bg-white text-slate-600 hover:border-slate-500'
-              }`}
-            >
-              {s.name}
-            </button>
-          )
-        })}
-      </div>
+    <div className="relative mt-1.5 flex flex-wrap items-center gap-2" ref={box}>
+      <span className="text-xs text-slate-600">Counts as demanding:</span>
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`Demanding subjects: ${summary}`}
+        disabled={disabled}
+        onClick={() => setOpen((o) => !o)}
+        className="flex max-w-full items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-left text-xs text-slate-800 hover:border-slate-500 disabled:opacity-60"
+      >
+        <span className="truncate">{summary}</span>
+        <span className="text-slate-400" aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full z-20 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+          {subjects.length > 8 && (
+            <input
+              type="search"
+              autoFocus
+              aria-label="Search subjects"
+              placeholder="Search subjects…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="mb-1.5 w-full rounded border border-slate-300 px-2 py-1 text-sm"
+            />
+          )}
+          <p className="px-1 pb-1 text-xs text-slate-500">{count} of {subjects.length} count as demanding</p>
+          <div className="max-h-60 overflow-y-auto" role="group" aria-label="Demanding subjects">
+            {shown.map((x) => (
+              <label key={x.id} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-sm hover:bg-slate-50">
+                <input type="checkbox" checked={counts(x)} disabled={disabled} onChange={() => onToggle(x)} />
+                {x.name}
+              </label>
+            ))}
+            {shown.length === 0 && <p className="px-1.5 py-1 text-xs text-slate-500">No subjects match.</p>}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

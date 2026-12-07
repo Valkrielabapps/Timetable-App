@@ -47,17 +47,33 @@ describe('the tick-box rules on the Constraints page', () => {
     const onSave = vi.fn(() => Promise.resolve())
     const subjects = [{ id: 1, name: 'Maths' }, { id: 2, name: 'Music' }]
     render(<StandardRules rules={null} onSave={onSave} subjects={subjects} />)
-    expect(screen.getByRole('button', { name: 'Maths' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: 'Music' })).toHaveAttribute('aria-pressed', 'false')
+    // One dropdown, saying what counts now.
+    const toggle = screen.getByRole('button', { name: 'Demanding subjects: Maths' })
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('checkbox', { name: 'Maths' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Music' })).not.toBeChecked()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Maths' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Maths' }))
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({
       core_morning: { on: true, value: 5, include: [], exclude: [1] },
     }))
     onSave.mockClear()
-    fireEvent.click(screen.getByRole('button', { name: 'Music' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Music' }))
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({
       core_morning: { on: true, value: 5, include: [2], exclude: [] },
     }))
+  })
+
+  it('the demanding subjects dropdown closes with Escape or a click outside', () => {
+    const subjects = [{ id: 1, name: 'Maths' }, { id: 2, name: 'Physics' }, { id: 3, name: 'Chemistry' }, { id: 4, name: 'Biology' }]
+    render(<StandardRules rules={null} onSave={vi.fn(() => Promise.resolve())} subjects={subjects} />)
+    const toggle = screen.getByRole('button', { name: /^Demanding subjects: Maths, Physics, Chemistry \+1 more$/ })
+    fireEvent.click(toggle)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    fireEvent.pointerDown(document.body)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
   })
 })
