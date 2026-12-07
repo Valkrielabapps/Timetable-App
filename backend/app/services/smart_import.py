@@ -418,6 +418,10 @@ def transcribe(filename: str, content: bytes, ai=None) -> list[tuple[str, list[l
         above = [[str(x).strip()] for x in t.get("lines_above") or [] if str(x).strip()]
         if rows:
             sheets.append((str(t.get("title") or f"table {n}")[:60], above + rows))
+    # What the reading gave, in short, so a file that still isn't understood
+    # can be looked into from the log: each table's size and first rows.
+    logger.info("smart import transcription of %s: %s", filename,
+                [(t, len(rows), max((len(r) for r in rows), default=0), [r[:6] for r in rows[:4]]) for t, rows in sheets])
     if not sheets:
         raise ValueError("Couldn't find a table in that file. If it's a photo, take it straight on, in good "
                          "light, with the whole sheet in the picture.")

@@ -367,6 +367,17 @@ def _days_across(rows, h, days_at) -> dict | None:
             "corner": _cell(rows[h], label), "cycle": all(_CYCLE.match(_cell(rows[h], c)) for c in days_at)}
 
 
+def _runs(nums: dict[int, int]) -> list[list[int]]:
+    """The period columns in runs, a new run each time the numbers start
+    again: 1-8 | 1-8 | 1-8 for three days side by side."""
+    runs: list[list[int]] = []
+    for c in sorted(nums):
+        if not runs or nums[c] <= nums[runs[-1][-1]]:
+            runs.append([])
+        runs[-1].append(c)
+    return runs
+
+
 def _master(rows, h, days_at) -> list[dict] | None:
     """Every section a row: the day across row h (merged over its periods),
     period numbers under it, the section first in each row."""
@@ -376,15 +387,53 @@ def _master(rows, h, days_at) -> list[dict] | None:
         return None
     label = min(min(days_at), min(nums)) - 1
     col_at: dict[int, tuple[int, int]] = {}
-    day = None
-    for c in range(min(nums), max(nums) + 1):
-        d = day_of(_cell(rows[h], c))
-        if d is not None:
-            day = d
-        if c in nums and day is not None:
-            col_at[c] = (day, nums[c])
+    # Each run of periods is the next day across - wherever over it the day
+    # is written (a scan read out may put a merged "MONDAY" over its middle).
+    runs = _runs(nums)
+    days = [days_at[c] for c in sorted(days_at)]
+    if len(runs) == len(days) > 1:
+        col_at = {c: (d, nums[c]) for run, d in zip(runs, days) for c in run}
+    else:
+        day = None
+        for c in range(min(nums), max(nums) + 1):
+            d = day_of(_cell(rows[h], c))
+            if d is not None:
+                day = d
+            if c in nums and day is not None:
+                col_at[c] = (day, nums[c])
+    return _master_rows(rows, h + 2, col_at, label)
+
+
+def _days_in_title(lines: list[str]) -> list[int]:
+    """The days a page's title names, in order: "GENERAL TIME TABLE ·
+    Monday / Tuesday / Wednesday · Page 1 of 2" -> [0, 1, 2]."""
+    for ln in reversed(lines):
+        days = [day_of(w) for w in re.findall(r"[A-Za-z]+", ln)]
+        days = [d for d in days if d is not None]
+        if len(days) >= 2 and len(set(days)) == len(days):
+            return days
+    return []
+
+
+def _master_no_day_row(rows, h, title_lines) -> list[dict] | None:
+    """A master sheet whose day row is missing (left out when a scan was read
+    out, or never printed): period numbers 1-8 | 1-8 | 1-8 across row h, the
+    days named in the title above."""
+    nums = {c: period_no(v) for c, v in enumerate(rows[h]) if c and v}
+    nums = {c: p for c, p in nums.items() if p}
+    runs = _runs(nums)
+    days = _days_in_title(title_lines)
+    if len(runs) < 2 or len(runs) != len(days) or any(len(r) < 3 for r in runs):
+        return None
+    col_at = {c: (d, nums[c]) for run, d in zip(runs, days) for c in run}
+    return _master_rows(rows, h + 1, col_at, min(nums) - 1)
+
+
+def _master_rows(rows, j, col_at, label) -> list[dict] | None:
+    """The rows of a master sheet from row j: a section (or a teacher) a row."""
+    if not col_at:
+        return None
     out = []
-    j = h + 2
     while j < len(rows):
         row = rows[j]
         if _blank(row):
@@ -459,6 +508,15 @@ def find_grids(sheets: list[tuple[str, list[list[str]]]]) -> list[dict]:
                     continue
                 found = _days_across(rows, i, days_at)
             if found is None and not days_at:
+                masters = _master_no_day_row(rows, i, _title_lines(rows, last_end, i))
+                if masters:
+                    above = _title_lines(rows, last_end, i)
+                    above_rows = _title_rows(rows, last_end, i)
+                    for g in masters:
+                        g.update(title=above + g["title"], title_rows=above_rows + [g["title"]], sheet=title, legend=legend)
+                        grids.append(g)
+                    last_end = i = masters[-1]["end"]
+                    continue
                 cols = _period_header(row)
                 if cols:
                     found = _days_down(rows, i, cols)

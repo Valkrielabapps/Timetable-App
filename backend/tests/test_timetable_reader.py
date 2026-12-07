@@ -406,6 +406,21 @@ def test_a_master_sheet_over_two_pages_of_days_is_one_week():
     assert {s: n for s, n, _ in r["tables"][0]["items"]} == {"ACT": "6", "GK": "6", "EVS": "6", "ART": "6"}
 
 
+def test_a_master_sheet_read_from_a_scan_however_its_day_row_came_out():
+    """How a reading of a scanned master sheet may write the day row: each
+    day over the middle of its periods, or no day row at all (the days only
+    in the title, "Monday / Tuesday / Wednesday")."""
+    title, rows = master_page(DAYS[:3], 1)
+    middle = ["CLASS"] + sum((["", d.upper(), "", ""] for d in DAYS[:3]), [])
+    centred = rows[:2] + [middle] + rows[3:]
+    no_day_row = [rows[0], ["GENERAL TIME TABLE 2026-27 · Monday / Tuesday / Wednesday · Page 1 of 2"]] + rows[3:]
+    for sheet in (centred, no_day_row):
+        r = read_timetable(read_sheets("m.xlsx", xlsx((title, sheet)), "timetable"))
+        assert [(s["label"], len(s["lessons"])) for s in r["sections"]] == [("Class I A", 12), ("Class I B", 12)]
+        lessons = {(l["day"], l["period"]): l["subject"] for l in r["sections"][0]["lessons"]}
+        assert lessons[(0, 1)] == "ACT" and lessons[(2, 4)] == "ART"
+
+
 def test_a_scan_of_several_pages_is_read_a_page_at_a_time(monkeypatch):
     """A scanned master sheet over two pages: each page sent to the AI on its
     own (both in one go came back cut short), then read as one file."""
