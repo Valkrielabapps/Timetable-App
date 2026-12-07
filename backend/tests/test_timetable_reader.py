@@ -7,6 +7,7 @@ the week's bell times and breaks, the blocks and the fixed periods.
 import io
 
 import openpyxl
+import pytest
 
 from app.core.database import SessionLocal
 from app.models.school import ElectiveBlock, Period, School, Teacher, Timetable, TimetableEntry
