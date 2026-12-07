@@ -187,6 +187,51 @@ def test_a_real_day_wise_timetable_is_read_and_saved_exactly(client):
         db.close()
 
 
+def test_teacher_initials_with_the_staff_list_at_the_end_over_two_pages():
+    """Pushpanjali Model School's class timetables (PDF): a grid per class,
+    teacher initials under each subject ("Value" / "Education" / "DM"),
+    the staff list headed "Initials" running onto a second page without its
+    heading, one row read as a single line. SD and SD2 are two people."""
+    def tgrid(section, cells):
+        return [[f"Class & Section: {section}"], ["Day", "1", "2", "3"]] + \
+            [[d[:3].upper()] + cells for d in DAYS] + [[]]
+
+    sheets = [("page 1", tgrid("I-A", ["Value\nEducation\nDM", "Dance\nSD", "Science\nSD2"])
+               + tgrid("I-B", ["Science\nSD2", "Value\nEducation\nDM", "Dance\nSD"])),
+              ("page 2", [["STAFF LIST"], ["Initials", "Name", "Subject"],
+                          ["SD", "Mrs. Shalini D'Souza", "Dance"], ["SD2", "Mrs. Saroja Deshpande", "Science"],
+                          ["AK", "Mrs. Anita Krishnan", "PE"]]),
+              ("page 3", [["DM Mrs. Divya Malhotra Value Education"], ["RT", "Mr. Ravi Thakur", "Library"],
+                          ["SS", "Mrs. Saroja Sinha", "English"], ["VV", "Mr. Vivek Varma", "Sanskrit"]])]
+    r = read_timetable(read_sheets("p.xlsx", xlsx(*sheets), "timetable"))
+    by = {t["label"]: {s: (n, w.strip()) for s, n, w in t["items"]} for t in r["tables"]}
+    assert by["Class I A"] == {"Value Education": ("5", "Divya Malhotra"), "Dance": ("5", "Shalini D'Souza"),
+                               "Science": ("5", "Saroja Deshpande")}
+
+
+def test_a_real_class_timetable_pdf_with_initials_is_read_and_saved_exactly(client):
+    """Pushpanjali Model School (PDF, 30 sections, nine periods, 57 teachers
+    by their initials, the staff list over the last two pages)."""
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "school-imports" / "real" / "other-school" / \
+        "06_Pushpanjali_Model_School_class_timetables.pdf"
+    if not path.exists():
+        pytest.skip("real school files are kept out of git (school-imports/real/)")
+    sid, h = _school(client)
+    p = _preview(client, sid, h, path.name, path.read_bytes())
+    answers = {q["id"]: q["suggested"] for q in p["questions"]}
+    r = client.post("/api/class-plan/commit", json={"school_id": sid, "plan": p["plan"], "answers": answers}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["kept_as_version"]["lessons"] == 1350
+    db = SessionLocal()
+    try:
+        names = {t.name for t in db.query(Teacher).filter_by(school_id=sid)}
+        assert len(names) == 57 and {"Ravi Thakur", "Shalini D'Souza", "Saroja Deshpande", "Divya Malhotra"} <= names
+    finally:
+        db.close()
+
+
 def test_one_name_for_two_teachers_is_found_and_asked_about():
     rows = grid("VI A", [["ENG-PRIYA", "MAT-RAVI", "SCI-ANU", "SST-JOHN", "ART-RAVI"]] * 5, breaks="") \
         + grid("VII A", [["MUS-LATA", "MAT-RAVI", "ENG-PRIYA", "SCI-ANU", "SST-JOHN"]] * 5, breaks="")

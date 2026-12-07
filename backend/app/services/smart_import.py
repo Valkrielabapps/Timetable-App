@@ -1971,7 +1971,8 @@ def _timetables_from(blocks: list[dict], staff: list[dict] | None = None) -> lis
             cand = [n for n in names if n.startswith(a) and n != k and len(b2) >= 2 and b2 in n[len(a):]]
             if len(set(cand)) == 1:
                 return cand[0]
-        longer = [n for n in names if n != k and n.startswith(k)]
+        # "SD2" is a second SD, numbered - never a longer spelling of "SD".
+        longer = [n for n in names if n != k and n.startswith(k) and not n[len(k):].isdigit()]
         if not longer or len(k) < 2:
             return k
         for pool in (by_place.get((sec, code), set()), by_subject.get(code, set())):

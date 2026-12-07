@@ -641,7 +641,8 @@ def code_sheets(sheets: list[tuple[str, list[list[str]]]]) -> tuple[dict, dict]:
     ({CODE: {"name", "subject"}}, {CODE: subject})"""
     teachers: dict[str, dict] = {}
     subjects: dict[str, str] = {}
-    code_words = ("code", "codes", "short form", "abbreviation")
+    code_words = ("code", "codes", "short form", "abbreviation", "initials", "initial", "short name", "abbr")
+    carry = None   # the key's columns, carried onto the next page (a PDF's staff list over two pages)
     for _, rows in sheets:
         for r in rows:
             for v in r:
@@ -652,8 +653,16 @@ def code_sheets(sheets: list[tuple[str, list[list[str]]]]) -> tuple[dict, dict]:
         head_at = next((i for i, r in enumerate(rows[:5])
                         if r and str(r[0]).strip().lower() in code_words), None)
         if head_at is None:
-            continue
-        head = [str(c).strip().lower() for c in rows[head_at]]
+            # The rest of the key on the next page, without its heading:
+            # rows that read as code, name, subject the same way.
+            if carry and _key_rows(rows, carry) >= max(3, 0.6 * len([r for r in rows if any(str(c).strip() for c in r)])):
+                head_at, head = -1, carry
+            else:
+                carry = None
+                continue
+        else:
+            head = [str(c).strip().lower() for c in rows[head_at]]
+        carry = head
         code_cols = [i for i, h in enumerate(head) if h in code_words]
         for n_c, cc in enumerate(code_cols):
             span = range(cc + 1, code_cols[n_c + 1] if n_c + 1 < len(code_cols) else len(head))
@@ -661,6 +670,7 @@ def code_sheets(sheets: list[tuple[str, list[list[str]]]]) -> tuple[dict, dict]:
                              or head[i].startswith("teacher")), None)
             subj_col = next((i for i in span if head[i].startswith("subject")), None)
             for r in rows[head_at + 1:]:
+                r = _one_cell_key_row(r, teachers) if cc == 0 and name_col == 1 else r
                 code = str(r[cc]).strip().upper() if cc < len(r) else ""
                 if not code or not re.fullmatch(r"[A-Z0-9.&]{1,8}", code):
                     continue
@@ -676,6 +686,37 @@ def code_sheets(sheets: list[tuple[str, list[list[str]]]]) -> tuple[dict, dict]:
                 elif subj_col is not None and subj_col < len(r) and str(r[subj_col]).strip():
                     subjects[code] = str(r[subj_col]).strip()
     return teachers, subjects
+
+
+def _key_rows(rows, head) -> int:
+    """How many rows read as a key row under `head` (a code first, then a name)."""
+    n = 0
+    for r in rows:
+        r = _one_cell_key_row(r, {})
+        if len(r) >= 2 and re.fullmatch(r"[A-Z0-9.&]{1,8}", str(r[0]).strip()) and re.search(r"[a-z]", str(r[1])):
+            n += 1
+    return n
+
+
+def _one_cell_key_row(r, teachers: dict) -> list:
+    """A key row a PDF read as one cell: "PK Mrs. Priya Kapoor Activity" ->
+    ["PK", "Mrs. Priya Kapoor", "Activity"] - the subject the longest ending
+    the key already names for someone, else the last word."""
+    cells = [str(c).strip() for c in r if str(c).strip()]
+    if len(cells) != 1:
+        return r
+    m = re.fullmatch(r"([A-Z][A-Z0-9.&]{0,7})\s+((?:mrs|mr|ms|miss|dr)\.?\s+.+)", cells[0], re.I)
+    if not m:
+        return r
+    from app.services.smart_import import _SUBJECT_ALIASES, _key
+
+    words = m.group(2).split()
+    known = {t["subject"].lower() for t in teachers.values() if t.get("subject")}
+    for k in range(len(words) - 2, 0, -1):
+        tail = " ".join(words[-k:])
+        if tail.lower() in known or _key(tail) in _SUBJECT_ALIASES:
+            return [m.group(1), " ".join(words[:-k]), " ".join(words[-k:])]
+    return [m.group(1), " ".join(words[:-1]), words[-1]] if len(words) >= 4 else r
 
 
 _CODE_PAIR = re.compile(r"\b([A-Z][A-Z0-9.&]{0,7})\s*=\s*([A-Za-z][A-Za-z .&()'-]*?)\s*(?=,|;|\n|$)")
@@ -694,8 +735,11 @@ def _decode(v, teacher_codes: dict, subject_codes: dict):
         # Written out the way a cell names its teacher on the next line.
         return f"{subject_codes.get(s, m.group(1))}\n{teacher_codes[m.group(2).upper()]['name']}"
     lines = [x.strip() for x in v.split("\n") if x.strip()]
-    if len(lines) == 2:
-        codes = [c.strip().upper() for c in re.split(r"\s*[/,+&]\s*", lines[1]) if c.strip()]
+    if len(lines) >= 2:
+        # The code on the last line; the subject above it, perhaps wrapped
+        # ("Value" / "Education" / "DM").
+        codes = [c.strip().upper() for c in re.split(r"\s*[/,+&]\s*", lines[-1]) if c.strip()]
+        lines = [" ".join(lines[:-1]), lines[-1]]
         if codes and all(c in teacher_codes for c in codes):
             if len(codes) == 1:
                 head = re.sub(r"\s*\((?:lab|practical|prac|theory)\)\s*$", "", lines[0], flags=re.I)
