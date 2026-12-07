@@ -10,6 +10,7 @@ Interactive API docs are then available at http://localhost:8000/docs
 """
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
@@ -93,6 +94,12 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
 app.middleware("http")(general_limit)
+
+# Responses compressed when the browser accepts it: a school's timetable is
+# close to a megabyte of very repetitive JSON (every lesson's names spelled
+# out) and arrives as a thirtieth of that - most of the wait opening the
+# Timetable tab on school Wi-Fi or a phone.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 app.add_middleware(
     CORSMiddleware,
