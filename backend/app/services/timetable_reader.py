@@ -435,6 +435,9 @@ def find_grids(sheets: list[tuple[str, list[list[str]]]]) -> list[dict]:
      "days", "bells": {period: "8:40-9:20"}, "breaks": [{"after", "name"}],
      "legend": {code key: options}}."""
     grids = []
+    # A day a table (Rudravani's day-wise timetable): each class's periods
+    # gathered from every day's table into one week, in order of appearance.
+    by_day: dict[str, dict] = {}
     for title, rows in sheets:
         rows = [[(v if hasattr(v, "dr") else "" if v is None else str(v)) for v in r] for r in rows]
         legend = _legend(rows)
@@ -459,6 +462,20 @@ def find_grids(sheets: list[tuple[str, list[list[str]]]]) -> list[dict]:
                 cols = _period_header(row)
                 if cols:
                     found = _days_down(rows, i, cols)
+                    if found is None:
+                        day = next((day_of(ln) for ln in reversed(_title_lines(rows, last_end, i))
+                                    if day_of(ln) is not None), day_of(title))
+                        classes = _classes_down(rows, i, cols, day) if day is not None else None
+                        if classes:
+                            end, weeks = classes
+                            for label, cells in weeks:
+                                g = by_day.setdefault(label, {
+                                    "cells": {}, "days": set(), "bells": {}, "breaks": [], "end": end, "corner": "",
+                                    "title": [label], "title_rows": [[label]], "sheet": title, "legend": legend})
+                                g["cells"].update(cells)
+                                g["days"].add(day)
+                            last_end = i = end
+                            continue
             if found:
                 found.update(title=_title_lines(rows, last_end, i) + ([found["corner"]] if found["corner"] else []),
                              title_rows=_title_rows(rows, last_end, i),
@@ -467,7 +484,30 @@ def find_grids(sheets: list[tuple[str, list[list[str]]]]) -> list[dict]:
                 last_end = i = found["end"]
                 continue
             i += 1
-    return grids
+    return grids + list(by_day.values())
+
+
+def _classes_down(rows, h, cols, day) -> tuple[int, list[tuple[str, dict]]] | None:
+    """One day's table: period numbers across row h, a class a row down the
+    first column ("VI-A | GK-ST | HIN-GT ..."). (end, [(class, {(day, period):
+    text})]), or None if fewer than two rows are classes."""
+    label = min(cols) - 1
+    out = []
+    j = h + 1
+    while j < len(rows):
+        row = rows[j]
+        if _blank(row):
+            if out:
+                break
+            j += 1
+            continue
+        sec = _cell(row, label)
+        if not section_of(sec):
+            break
+        cells = {(day, n): (_cell(row, c) or _merged(rows, j, c, {j}, cols)) for c, n in cols.items()}
+        out.append((sec, {k: v for k, v in cells.items() if v}))
+        j += 1
+    return (j, out) if len(out) >= 2 and sum(len(c) for _, c in out) >= 4 else None
 
 
 # ------------------------------------------------------- what each grid is
@@ -595,41 +635,75 @@ _TITLE_WORD = re.compile(r"^\s*(?:mrs?|ms|miss|dr|fr|sr|br)\.?\s+", re.I)
 def code_sheets(sheets: list[tuple[str, list[list[str]]]]) -> tuple[dict, dict]:
     """The key to a timetable written in codes ("HIN/MS"), on sheets of
     their own: teachers ("Code | Name | Subject": MS = Mrs. Meera Sharma, who
-    teaches Hindi) and subjects ("Code | Subject": HIN = Hindi).
+    teaches Hindi; or "Code | Teacher (Subject)" two or three times across)
+    and subjects ("Code | Subject": HIN = Hindi; or a line of text,
+    "Subject codes: ENG = English, HIN = Hindi, ...").
     ({CODE: {"name", "subject"}}, {CODE: subject})"""
     teachers: dict[str, dict] = {}
     subjects: dict[str, str] = {}
+    code_words = ("code", "codes", "short form", "abbreviation")
     for _, rows in sheets:
+        for r in rows:
+            for v in r:
+                pairs = _CODE_PAIR.findall(str(v or "")) if "=" in str(v or "") else []
+                if len(pairs) >= 3:
+                    for code, name in pairs:
+                        subjects.setdefault(code.upper(), name.strip(" .")) 
         head_at = next((i for i, r in enumerate(rows[:5])
-                        if r and str(r[0]).strip().lower() in ("code", "codes", "short form", "abbreviation")), None)
+                        if r and str(r[0]).strip().lower() in code_words), None)
         if head_at is None:
             continue
         head = [str(c).strip().lower() for c in rows[head_at]]
-        name_col = next((i for i, h in enumerate(head) if h in ("name", "teacher", "teacher name", "name of the teacher")), None)
-        subj_col = next((i for i, h in enumerate(head) if h.startswith("subject")), None)
-        for r in rows[head_at + 1:]:
-            code = str(r[0]).strip().upper() if r else ""
-            if not code or not re.fullmatch(r"[A-Z0-9.&]{1,8}", code):
-                continue
-            if name_col is not None and name_col < len(r) and str(r[name_col]).strip():
-                nm = _TITLE_WORD.sub("", str(r[name_col]).strip())
-                teachers[code] = {"name": re.sub(r"\s+", " ", nm),
-                                  "subject": str(r[subj_col]).strip() if subj_col is not None and subj_col < len(r) else ""}
-            elif subj_col is not None and subj_col < len(r) and str(r[subj_col]).strip():
-                subjects[code] = str(r[subj_col]).strip()
+        code_cols = [i for i, h in enumerate(head) if h in code_words]
+        for n_c, cc in enumerate(code_cols):
+            span = range(cc + 1, code_cols[n_c + 1] if n_c + 1 < len(code_cols) else len(head))
+            name_col = next((i for i in span if head[i] in ("name", "teacher", "teacher name", "name of the teacher")
+                             or head[i].startswith("teacher")), None)
+            subj_col = next((i for i in span if head[i].startswith("subject")), None)
+            for r in rows[head_at + 1:]:
+                code = str(r[cc]).strip().upper() if cc < len(r) else ""
+                if not code or not re.fullmatch(r"[A-Z0-9.&]{1,8}", code):
+                    continue
+                if name_col is not None and name_col < len(r) and str(r[name_col]).strip():
+                    nm = str(r[name_col]).strip()
+                    subject = str(r[subj_col]).strip() if subj_col is not None and subj_col < len(r) else ""
+                    # "Mrs. Ayesha Banerjee (English)": the subject in brackets.
+                    m = re.fullmatch(r"(.+?)\s*\(([^()]+)\)\s*", nm)
+                    if m and not subject:
+                        nm, subject = m.group(1), m.group(2).strip()
+                    nm = _TITLE_WORD.sub("", nm)
+                    teachers[code] = {"name": re.sub(r"\s+", " ", nm), "subject": subject}
+                elif subj_col is not None and subj_col < len(r) and str(r[subj_col]).strip():
+                    subjects[code] = str(r[subj_col]).strip()
     return teachers, subjects
 
 
+_CODE_PAIR = re.compile(r"\b([A-Z][A-Z0-9.&]{0,7})\s*=\s*([A-Za-z][A-Za-z .&()'-]*?)\s*(?=,|;|\n|$)")
+
+
 def _decode(v, teacher_codes: dict, subject_codes: dict):
-    """"HIN/MS" with a key to the codes: "Hindi" over "Meera Sharma"."""
+    """"HIN/MS" with a key to the codes: "Hindi" over "Meera Sharma".
+    "SCI (Lab)" over "FM": Science, by FM's name (the lab is the double
+    period). "Elective" over "RP/AD2/NN": a block, each teacher with the
+    subject the key gives them."""
     if not isinstance(v, str) or not teacher_codes:
         return v
     m = re.fullmatch(r"\s*([A-Za-z0-9.&]+)\s*[/\-]\s*([A-Za-z0-9.]+)\s*", v)
-    if not m or m.group(2).upper() not in teacher_codes:
-        return v
-    s = m.group(1).upper()
-    # Written out the way a cell names its teacher on the next line.
-    return f"{subject_codes.get(s, m.group(1))}\n{teacher_codes[m.group(2).upper()]['name']}"
+    if m and m.group(2).upper() in teacher_codes:
+        s = m.group(1).upper()
+        # Written out the way a cell names its teacher on the next line.
+        return f"{subject_codes.get(s, m.group(1))}\n{teacher_codes[m.group(2).upper()]['name']}"
+    lines = [x.strip() for x in v.split("\n") if x.strip()]
+    if len(lines) == 2:
+        codes = [c.strip().upper() for c in re.split(r"\s*[/,+&]\s*", lines[1]) if c.strip()]
+        if codes and all(c in teacher_codes for c in codes):
+            if len(codes) == 1:
+                head = re.sub(r"\s*\((?:lab|practical|prac|theory)\)\s*$", "", lines[0], flags=re.I)
+                return f"{subject_codes.get(head.upper(), head)}\n{teacher_codes[codes[0]]['name']}"
+            if all(teacher_codes[c].get("subject") for c in codes):
+                return "\n".join([lines[0]] + [x for c in codes
+                                                for x in (teacher_codes[c]["subject"], teacher_codes[c]["name"])])
+    return v
 
 
 def read_timetable(sheets: list[tuple[str, list[list[str]]]], staff: list[dict] | None = None) -> dict | None:

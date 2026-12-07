@@ -511,6 +511,10 @@ def docx_sheets(content: bytes, kind: str = "teachers") -> list[tuple[str, list[
         elif el.tag == f"{_W}p":
             lines += _text(el).split("\n")
             above += [x for x in _text(el).split("\n") if x.strip()]
+    if kind == "timetable" and tables and above:
+        # Lines after the last table (the subject codes spelt out, the
+        # signatures): read with it, below its rows.
+        tables[-1][1].extend([[""]] + [[x] for x in above])
     if tables:
         return tables
     rows = _list_rows(capped(lines), kind)

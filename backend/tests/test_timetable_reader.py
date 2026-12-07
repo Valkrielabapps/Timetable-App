@@ -135,6 +135,58 @@ def test_a_staff_timetable_a_teacher_a_row_is_turned_into_each_sections_week():
     assert by["Class VI A"] == {"Computer": ("5", "Deepa Malhotra"), "Science": ("5", "Lata Tiwari")}
 
 
+def test_a_day_a_table_with_codes_a_lab_and_an_elective_is_read_into_each_sections_week():
+    """Rudravani's day-wise timetable: a table for each day (the day above
+    it, classes down, P1 P2 P3 across), cells in codes ("ENG-NB"), a lab
+    over two periods ("SCI (Lab)" over "FM"), an elective ("Elective" over
+    "RP/AD2"), the staff key two to a row and the subject codes in a line."""
+    def day(name, rows):
+        return (name, [["DAY-WISE TIME TABLE"], [name.upper()], ["CLASS", "P1", "P2", "P3"]] + rows)
+
+    week = [day(d, [["XI-A", "Elective\nRP/AD2", "ENG-NB", "SCI (Lab)\nFM"],
+                    ["XI-B", "ENG-NB", "Elective\nRP/AD2", "MAT-SS"]]) for d in DAYS]
+    key = ("Key", [["Code", "Teacher (Subject)", "Code", "Teacher (Subject)"],
+                   ["NB", "Mrs. Nisha Bhat (English)", "RP", "Mr. Ramesh Pandey (Computer Science)"],
+                   ["FM", "Mrs. Farah Mathew (Science)", "AD2", "Mr. Ajay D'Souza (Psychology)"],
+                   ["SS", "Mrs. Seema Singh (Mathematics)", "", ""],
+                   [],
+                   ["Subject codes: ENG = English, MAT = Mathematics, SCI = Science"]])
+    r = read_timetable(read_sheets("d.xlsx", xlsx(*week, key), "timetable"))
+    assert r["view"] == "class" and len(r["sections"]) == 2
+    by = {t["label"]: {s: (n, w.strip()) for s, n, w in t["items"]} for t in r["tables"]}
+    assert by["Class XI A"]["English"] == ("5", "Nisha Bhat")
+    assert by["Class XI A"]["Science"] == ("5", "Farah Mathew")
+    assert by["Class XI B"]["Mathematics"] == ("5", "Seema Singh")
+    (block, *_) = r["blocks"]
+    assert block["periods"] == 5 and [o["subject"] for o in block["options"]] == ["Computer Science", "Psychology"]
+    assert [o["teacher"] for o in block["options"]] == ["Ramesh Pandey", "Ajay D'Souza"]
+
+
+def test_a_real_day_wise_timetable_is_read_and_saved_exactly(client):
+    """Rudravani Senior Secondary's day-wise timetable (Word): 31 sections,
+    six days, labs, the XI and XII elective, a staff key and subject codes."""
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "school-imports" / "real" / "other-school" / \
+        "05_Rudravani_Senior_Secondary_daywise_timetable.docx"
+    if not path.exists():
+        pytest.skip("real school files are kept out of git (school-imports/real/)")
+    sid, h = _school(client)
+    p = _preview(client, sid, h, path.name, path.read_bytes())
+    answers = {q["id"]: q["suggested"] for q in p["questions"]}
+    r = client.post("/api/class-plan/commit", json={"school_id": sid, "plan": p["plan"], "answers": answers}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["kept_as_version"]["not_placed"] == 0
+    db = SessionLocal()
+    try:
+        assert db.query(Teacher).filter_by(school_id=sid).count() == 61
+        # The elective: one block for XI, one for XII, three options each.
+        blocks = db.query(ElectiveBlock).filter_by(school_id=sid).all()
+        assert len(blocks) == 2 and all(len(b.options) == 3 and b.periods_per_week == 6 for b in blocks)
+    finally:
+        db.close()
+
+
 def test_one_name_for_two_teachers_is_found_and_asked_about():
     rows = grid("VI A", [["ENG-PRIYA", "MAT-RAVI", "SCI-ANU", "SST-JOHN", "ART-RAVI"]] * 5, breaks="") \
         + grid("VII A", [["MUS-LATA", "MAT-RAVI", "ENG-PRIYA", "SCI-ANU", "SST-JOHN"]] * 5, breaks="")
