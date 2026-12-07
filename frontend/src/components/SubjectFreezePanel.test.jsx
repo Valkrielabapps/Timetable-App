@@ -184,3 +184,62 @@ describe('frozen subjects', () => {
     expect(screen.queryByRole('combobox', { name: 'Subject to freeze' })).toBeNull()
   })
 })
+
+describe('freezing by class', () => {
+  const byClass = () => fireEvent.click(screen.getByRole('radio', { name: 'Classes' }))
+  const classes = () => screen.getByRole('group', { name: 'Classes' })
+  const subjects = () => screen.getByRole('group', { name: 'Subjects to freeze' })
+
+  it('freezes several subjects in one class at once, one freeze each', async () => {
+    renderPanel()
+    byClass()
+    fireEvent.click(within(classes()).getByLabelText('Grade 11 - A'))
+    // Only what 11A is taught.
+    expect(within(subjects()).getAllByRole('checkbox').map((c) => c.parentElement.textContent)).toEqual(['Accounts', 'Maths', 'Physics'])
+    fireEvent.click(within(subjects()).getByLabelText('Maths'))
+    fireEvent.click(within(subjects()).getByLabelText('Physics'))
+    fireEvent.click(screen.getByRole('button', { name: 'Freeze 2 subjects in Grade 11 - A' }))
+    await waitFor(() => expect(onFreeze).toHaveBeenCalledTimes(2))
+    expect(onFreeze.mock.calls.map((c) => c[0])).toEqual([
+      { subject_id: 1, scope: 'sections', grades: null, class_group_ids: [100], block_mode: 'subject' },
+      { subject_id: 2, scope: 'sections', grades: null, class_group_ids: [100], block_mode: 'subject' },
+    ])
+    expect(onFreeze.mock.calls[0][1]).toEqual({ subject: 'Maths', sectionIds: [100], scopeLabel: 'Grade 11 - A' })
+  })
+
+  it('limits each subject to the chosen classes it is taught in', async () => {
+    renderPanel()
+    byClass()
+    fireEvent.click(screen.getByRole('button', { name: 'Grade 11' }))
+    fireEvent.click(within(classes()).getByLabelText('Grade 12 - A'))
+    expect(within(subjects()).getByLabelText(/Physics/).parentElement).toHaveTextContent('in 2 of 3')
+    fireEvent.click(screen.getByRole('button', { name: 'Tick all' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Freeze 3 subjects in 3 classes' }))
+    await waitFor(() => expect(onFreeze).toHaveBeenCalledTimes(3))
+    const where = Object.fromEntries(onFreeze.mock.calls.map((c) => [c[1].subject, c[0].class_group_ids]))
+    expect(where).toEqual({ Accounts: [100], Maths: [100, 101, 102], Physics: [100, 102] })
+  })
+
+  it('can keep whole elective blocks', async () => {
+    renderPanel()
+    byClass()
+    fireEvent.click(within(classes()).getByLabelText('Grade 11 - A'))
+    fireEvent.click(within(subjects()).getByLabelText('Physics'))
+    fireEvent.click(screen.getByLabelText(/Keep their whole elective blocks/))
+    fireEvent.click(screen.getByRole('button', { name: 'Freeze Physics in Grade 11 - A' }))
+    await waitFor(() => expect(onFreeze).toHaveBeenCalledWith(
+      expect.objectContaining({ subject_id: 2, block_mode: 'block' }), expect.anything()))
+  })
+
+  it('leaves out what is already frozen in those classes, and says why one failed', async () => {
+    onFreeze.mockRejectedValueOnce(new Error('Maths has changed since this version.'))
+    renderPanel({ freezes: [freezeStatus({ subject_id: 2, subject: 'Physics', class_group_ids: [100] })] })
+    byClass()
+    fireEvent.click(within(classes()).getByLabelText('Grade 11 - A'))
+    expect(within(subjects()).queryByLabelText('Physics')).not.toBeInTheDocument()
+    fireEvent.click(within(subjects()).getByLabelText('Maths'))
+    fireEvent.click(screen.getByRole('button', { name: 'Freeze Maths in Grade 11 - A' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Maths: Maths has changed since this version.')
+    expect(within(subjects()).getByLabelText('Maths')).toBeChecked()
+  })
+})
