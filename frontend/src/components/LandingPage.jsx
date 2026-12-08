@@ -412,11 +412,11 @@ function WorkflowDemo() {
           loop
           playsInline
           preload="metadata"
-          poster="/media/timetablz-demo-poster.jpg"
+          poster="/media/rivelle-demo-poster.jpg"
           aria-label="Rivelle in 18 seconds: set up a school, write a rule, generate a clash-free timetable and drag a lesson to adjust it"
         >
-          <source src="/media/timetablz-demo.webm" type="video/webm" />
-          <source src="/media/timetablz-demo.mp4" type="video/mp4" />
+          <source src="/media/rivelle-demo.webm" type="video/webm" />
+          <source src="/media/rivelle-demo.mp4" type="video/mp4" />
         </video>
       </div>
       </div>

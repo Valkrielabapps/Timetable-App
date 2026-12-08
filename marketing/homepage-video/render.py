@@ -1,6 +1,7 @@
 """Rivelle homepage ad: an 18-second product run-through, drawn frame by
 frame with cairo and encoded with ffmpeg. All school data is made up."""
 import math
+import os
 import subprocess
 import sys
 
@@ -76,6 +77,25 @@ def text(c, s, x, y, size=16, w="r", color=INK, alpha=1.0, align="l"):
 def tw(c, s, size, w="r"):
     font(c, w, size)
     return c.text_extents(s)[4]
+
+# The Rivelle Timetables logo, white on transparent (brand/rivelle-logo-white.png,
+# the full "rivelle | mark timetables" lockup), for the intro and the outro.
+LOGO_PNG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "brand", "rivelle-logo-white.png")
+_LOGO = None
+
+def logo(c, cx, top, height, alpha=1.0):
+    """The logo centred on cx, its top at `top`, `height` pixels tall."""
+    global _LOGO
+    if _LOGO is None:
+        _LOGO = cairo.ImageSurface.create_from_png(LOGO_PNG)
+    sc = height / _LOGO.get_height()
+    c.save()
+    c.translate(cx - _LOGO.get_width() * sc / 2, top)
+    c.scale(sc, sc)
+    c.set_source_surface(_LOGO, 0, 0)
+    c.get_source().set_filter(cairo.FILTER_BEST)
+    c.paint_with_alpha(alpha)
+    c.restore()
 
 def rrect(c, x, y, w, h, r):
     r = min(r, w / 2, h / 2)
@@ -585,7 +605,7 @@ def intro(c, t):
     if a <= 0:
         return
     up = (1 - out(seg(t, 0.15, 0.8))) * 26
-    text(c, "Rivelle", W / 2, 360 + up, 34, "pb", "#ffffff", alpha=a, align="c")
+    logo(c, W / 2, 318 + up, 50, alpha=a)
     l1 = "Your whole school's timetable."
     l2 = "Built in seconds. Zero clashes."
     a2 = out(seg(t, 0.4, 1.0)) * (1 - seg(t, 1.9, 2.3))
@@ -598,7 +618,7 @@ def outro(c, t):
     if a <= 0:
         return
     up = (1 - a) * 30
-    text(c, "Rivelle", W / 2, 400 + up, 40, "pb", "#ffffff", alpha=a, align="c")
+    logo(c, W / 2, 352 + up, 58, alpha=a)
     text(c, "Clash-free timetables for", W / 2, 510 + up, 70, "pb", "#ffffff", alpha=a, align="c")
     text(c, "every school.", W / 2, 600 + up, 70, "pb", "#ffffff", alpha=a, align="c")
     b = back(seg(t, 16.45, 16.95))
