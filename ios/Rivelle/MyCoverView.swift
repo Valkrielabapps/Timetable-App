@@ -14,17 +14,17 @@ struct MyCoverView: View {
     var body: some View {
         Group {
             if store.currentTeacher == nil {
-                ContentUnavailableView {
-                    Label("Choose your teacher", systemImage: "person.crop.circle")
-                } description: {
-                    Text("Select your teacher record in Settings to see cover assigned to you.")
-                } actions: {
+                EmptyStateView(
+                    "Choose your teacher",
+                    systemImage: "person.crop.circle",
+                    description: Text("Select your teacher record in Settings to see cover assigned to you.")
+                ) {
                     NavigationLink("Open Settings", destination: SettingsView())
                         .buttonStyle(RivelleSecondaryButton())
                         .padding(.horizontal, 32)
                 }
             } else if upcoming.isEmpty {
-                ContentUnavailableView(
+                EmptyStateView(
                     "No upcoming cover",
                     systemImage: "calendar",
                     description: Text("When your school assigns you a cover lesson, it will appear here.")

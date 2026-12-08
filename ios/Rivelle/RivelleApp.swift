@@ -222,7 +222,7 @@ struct SchoolPickerView: View {
                         .foregroundStyle(.secondary)
                 }
                 if store.schools.isEmpty {
-                    ContentUnavailableView("No schools yet", systemImage: "building.2", description: Text("This account isn’t part of a school yet. Set one up on Rivelle or ask your school’s admin to invite you."))
+                    EmptyStateView("No schools yet", systemImage: "building.2", description: Text("This account isn’t part of a school yet. Set one up on Rivelle or ask your school’s admin to invite you."))
                     Button("Open rivelletimetables.com") { openURL(URL(string: "https://rivelletimetables.com")!) }
                 } else {
                     Section("Your schools") {
@@ -339,7 +339,8 @@ struct MenuView: View {
             }
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            // .navigationBarTrailing rather than .topBarTrailing, which needs iOS 17.
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Button { Task { await store.refresh() } } label: {
                     Image(systemName: store.isRefreshing ? "arrow.triangle.2.circlepath" : "arrow.clockwise")
                 }
@@ -400,9 +401,9 @@ struct TimetableBrowserView: View {
     var body: some View {
         Group {
             if timetable == nil {
-                ContentUnavailableView("No timetable yet", systemImage: "calendar", description: Text("Generate one on rivelletimetables.com first."))
+                EmptyStateView("No timetable yet", systemImage: "calendar", description: Text("Generate one on rivelletimetables.com first."))
             } else if options.isEmpty {
-                ContentUnavailableView(mode == .mine ? "Choose your teacher" : "No timetable entries", systemImage: "person.crop.circle", description: Text(mode == .mine ? "Choose yourself in Settings to view your timetable." : "There are no entries to show."))
+                EmptyStateView(mode == .mine ? "Choose your teacher" : "No timetable entries", systemImage: "person.crop.circle", description: Text(mode == .mine ? "Choose yourself in Settings to view your timetable." : "There are no entries to show."))
             } else {
                 timetableContent
             }
@@ -413,8 +414,9 @@ struct TimetableBrowserView: View {
             if chosenId == nil { chosenId = options.first?.id }
             if !days.contains(selectedDay), let first = days.first { selectedDay = first }
         }
-        .onChange(of: options.map(\.id)) { _, ids in if let first = ids.first, !ids.contains(chosenId ?? -1) { chosenId = first } }
-        .onChange(of: days) { _, values in if !values.contains(selectedDay), let first = values.first { selectedDay = first } }
+        // The one-value form of onChange: the two-value one needs iOS 17.
+        .onChange(of: options.map(\.id)) { ids in if let first = ids.first, !ids.contains(chosenId ?? -1) { chosenId = first } }
+        .onChange(of: days) { values in if !values.contains(selectedDay), let first = values.first { selectedDay = first } }
     }
 
     private var timetableContent: some View {
@@ -589,6 +591,62 @@ struct SettingsView: View {
                 if granted { Task { await store.refresh() } }
             }
         }
+    }
+}
+
+/// An empty screen: an icon, a title, a line of explanation and any actions.
+/// Apple's ContentUnavailableView on iOS 17 and later; the same layout drawn
+/// here on iOS 16, so the app runs on older iPhones (an iPhone 8 stops at
+/// iOS 16) and looks the same on newer ones.
+struct EmptyStateView<Actions: View>: View {
+    let title: String
+    let systemImage: String
+    let description: Text?
+    let actions: Actions
+
+    init(_ title: String, systemImage: String, description: Text? = nil, @ViewBuilder actions: () -> Actions) {
+        self.title = title
+        self.systemImage = systemImage
+        self.description = description
+        self.actions = actions()
+    }
+
+    var body: some View {
+        if #available(iOS 17.0, *) {
+            ContentUnavailableView {
+                Label(title, systemImage: systemImage)
+            } description: {
+                if let description { description }
+            } actions: {
+                actions
+            }
+        } else {
+            VStack(spacing: 10) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 44))
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 4)
+                Text(title)
+                    .font(.title3.bold())
+                    .multilineTextAlignment(.center)
+                if let description {
+                    description
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                actions
+                    .padding(.top, 6)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+extension EmptyStateView where Actions == EmptyView {
+    init(_ title: String, systemImage: String, description: Text? = nil) {
+        self.init(title, systemImage: systemImage, description: description) { EmptyView() }
     }
 }
 

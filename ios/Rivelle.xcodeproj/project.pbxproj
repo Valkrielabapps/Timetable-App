@@ -141,7 +141,7 @@
 			CLANG_ENABLE_MODULES = YES;
 			DEBUG_INFORMATION_FORMAT = dwarf;
 			ENABLE_PREVIEWS = YES;
-			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 			SDKROOT = iphoneos;
 			SWIFT_VERSION = 5.0;
 		}; name = Debug; };
@@ -150,7 +150,7 @@
 			CLANG_ENABLE_MODULES = YES;
 			DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 			ENABLE_PREVIEWS = YES;
-			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 			SDKROOT = iphoneos;
 			SWIFT_VERSION = 5.0;
 		}; name = Release; };
@@ -162,7 +162,7 @@
 			INFOPLIST_KEY_CFBundleDisplayName = Rivelle;
 			INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
 			INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 			MARKETING_VERSION = 1.0;
 			PRODUCT_BUNDLE_IDENTIFIER = com.rivelle.timetable;
 			PRODUCT_NAME = "$(TARGET_NAME)";
@@ -179,7 +179,7 @@
 			INFOPLIST_KEY_CFBundleDisplayName = Rivelle;
 			INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
 			INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 			MARKETING_VERSION = 1.0;
 			PRODUCT_BUNDLE_IDENTIFIER = com.rivelle.timetable;
 			PRODUCT_NAME = "$(TARGET_NAME)";

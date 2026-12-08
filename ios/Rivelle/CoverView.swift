@@ -66,7 +66,7 @@ struct CoverView: View {
             if let timetable = snapshot?.timetable, !timetable.entries.isEmpty {
                 if store.isAdmin { adminContent } else { viewerContent }
             } else {
-                ContentUnavailableView("No timetable yet", systemImage: "calendar", description: Text("Cover needs the school’s timetable. Generate one on rivelletimetables.com first."))
+                EmptyStateView("No timetable yet", systemImage: "calendar", description: Text("Cover needs the school’s timetable. Generate one on rivelletimetables.com first."))
             }
         }
         .navigationTitle("Substitution")
@@ -129,8 +129,11 @@ struct CoverView: View {
                             }
                         }
                     }
-                    Button(absences.isEmpty ? "Mark teachers away" : "Change who’s away", systemImage: "person.badge.minus") {
+                    // A label rather than Button(_:systemImage:), which needs iOS 17.
+                    Button {
                         showingAwaySheet = true
+                    } label: {
+                        Label(absences.isEmpty ? "Mark teachers away" : "Change who’s away", systemImage: "person.badge.minus")
                     }
                     .buttonStyle(.borderless)
                 }
@@ -195,11 +198,11 @@ struct CoverView: View {
             } else if isLoadingSummary {
                 ProgressView("Loading cover summary…")
             } else if store.isOffline {
-                ContentUnavailableView("Summary unavailable offline", systemImage: "wifi.slash", description: Text("Connect to the internet to load this day’s cover summary. Your saved timetable remains available."))
+                EmptyStateView("Summary unavailable offline", systemImage: "wifi.slash", description: Text("Connect to the internet to load this day’s cover summary. Your saved timetable remains available."))
             } else if let summaryError {
                 ErrorBanner(message: summaryError)
             } else {
-                ContentUnavailableView("No cover arranged", systemImage: "person.2", description: Text("There’s no cover summary for this date and school part."))
+                EmptyStateView("No cover arranged", systemImage: "person.2", description: Text("There’s no cover summary for this date and school part."))
             }
         }
         .task(id: selectionKey) { await loadSummary() }
