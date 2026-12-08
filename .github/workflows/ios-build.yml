@@ -1,0 +1,100 @@
+name: iOS build
+
+# Builds the iPhone app on a GitHub-hosted Mac - the app can't be built on
+# Windows - and packages it as an unsigned .ipa to download from the run's
+# Artifacts. Sign and install it from Windows with Sideloadly and a free
+# Apple ID (see ios/README.md, "Build in the cloud and install from Windows").
+#
+# Runs only when something under ios/ changes, or when started by hand
+# (Actions > iOS build > Run workflow): macOS minutes count ten times
+# against a private repository's free allowance, so it doesn't run on every
+# push the way ci.yml does.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-build.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-build.yml'
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode version
+        run: xcodebuild -version
+
+      # Unsigned: Sideloadly (or, later, the App Store tooling) signs it.
+      - name: Build for iPhone (unsigned)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Rivelle.xcodeproj \
+            -scheme Rivelle \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+
+      # Compile errors at the top of the run page, so they can be read and
+      # fixed without digging through the whole log.
+      - name: List compile errors
+        if: failure()
+        working-directory: ios
+        run: |
+          {
+            echo "## iOS build failed"
+            echo
+            echo '```'
+            grep -E "error:|fatal error" build.log | sort -u | head -60 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-log
+          path: ios/build.log
+          retention-days: 7
+
+      # An .ipa is the .app inside a folder called Payload, zipped.
+      - name: Package as .ipa
+        working-directory: ios
+        run: |
+          APP=build/Build/Products/Release-iphoneos/Rivelle.app
+          test -d "$APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry Rivelle-unsigned.ipa Payload
+          ls -lh Rivelle-unsigned.ipa
+          {
+            echo "## iOS build succeeded"
+            echo
+            echo "Download **Rivelle-unsigned-ipa** from Artifacts below, then install it on an iPhone with Sideloadly"
+            echo "(see ios/README.md). Minimum iOS: 16."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rivelle-unsigned-ipa
+          path: ios/Rivelle-unsigned.ipa
+          retention-days: 14

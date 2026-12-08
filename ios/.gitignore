@@ -1,0 +1,8 @@
+# Build output (local or from the cloud build) - never committed.
+build/
+Payload/
+*.ipa
+build.log
+xcuserdata/
+*.xcuserstate
+DerivedData/
