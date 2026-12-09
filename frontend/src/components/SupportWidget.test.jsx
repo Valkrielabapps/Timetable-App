@@ -450,31 +450,32 @@ describe('SupportWidget', () => {
     expect(onNavigate).toHaveBeenCalledWith('entry', 'teachers')
   })
 
-  it('on a wide screen opens beside the page, stays open when going somewhere, and closes with its own button', async () => {
-    const real = window.matchMedia
-    window.matchMedia = (q) => ({ matches: q.includes('1024px'), addEventListener() {}, removeEventListener() {} })
-    try {
-      api.samNext.mockResolvedValueOnce({ stage: 'setting_up', done: 3, total: 6, next: { title: 'Add your teachers', why: '', tab: 'entry', subView: 'teachers' }, steps: [] })
-      const onDockChange = vi.fn()
-      const onNavigate = vi.fn()
-      render(<SupportWidget schoolId={3} screen="teachers" onDockChange={onDockChange} onNavigate={onNavigate} />)
-      fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
-      const panel = screen.getByRole('complementary', { name: 'Ask Sam' })
-      expect(panel).toHaveAttribute('data-docked', 'true')
-      expect(onDockChange).toHaveBeenLastCalledWith(true)
-      // Page prompts for this screen.
-      expect(screen.getByRole('button', { name: 'What can I do on this page?' })).toBeInTheDocument()
-      // Clicking on the page doesn't close it; going somewhere doesn't either.
-      fireEvent.mouseDown(document.body)
-      fireEvent.click(await screen.findByRole('button', { name: 'Take me there' }))
-      expect(onNavigate).toHaveBeenCalledWith('entry', 'teachers')
-      expect(screen.getByRole('complementary', { name: 'Ask Sam' })).toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: 'Close Sam' }))
-      await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Ask Sam' })).not.toBeInTheDocument())
-      expect(onDockChange).toHaveBeenLastCalledWith(false)
-    } finally {
-      window.matchMedia = real
-    }
+  it('opens as a floating dialog that can be dragged without docking to the page', async () => {
+    api.samNext.mockResolvedValueOnce({ stage: 'setting_up', done: 3, total: 6, next: { title: 'Add your teachers', why: '', tab: 'entry', subView: 'teachers' }, steps: [] })
+    const onNavigate = vi.fn()
+    render(<SupportWidget schoolId={3} screen="teachers" onNavigate={onNavigate} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
+    const panel = screen.getByRole('dialog', { name: 'Ask Sam' })
+    expect(panel).not.toHaveAttribute('data-docked')
+    expect(panel).toHaveStyle({ position: 'fixed' })
+    expect(screen.getByRole('button', { name: 'What can I do on this page?' })).toBeInTheDocument()
+
+    const header = panel.querySelector('[title="Drag to move"]')
+    const pointerDown = new Event('pointerdown', { bubbles: true, cancelable: true })
+    Object.defineProperties(pointerDown, {
+      button: { value: 0 }, clientX: { value: 40 }, clientY: { value: 40 },
+    })
+    fireEvent(header, pointerDown)
+    const pointerMove = new Event('pointermove')
+    Object.defineProperties(pointerMove, { clientX: { value: 80 }, clientY: { value: 70 } })
+    fireEvent(window, pointerMove)
+    fireEvent(window, new Event('pointerup'))
+    expect(panel.style.left).toBe('40px')
+    expect(panel.style.top).toBe('30px')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Take me there' }))
+    expect(onNavigate).toHaveBeenCalledWith('entry', 'teachers')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ask Sam' })).not.toBeInTheDocument())
   })
 
   it('keeps an unsent message when closed and opened again', async () => {

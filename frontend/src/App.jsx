@@ -125,8 +125,6 @@ function App() {
   const [openSectionSignal, setOpenSectionSignal] = useState(0)
   // What a setup-check Fix button asked to open - see handleFix.
   const [focus, setFocus] = useState(null)
-  // Sam is open as a side panel (wide screens): the page makes room for it.
-  const [samDocked, setSamDocked] = useState(false)
   const [teachers, setTeachers] = useState([])
   // Subjects/periods/rooms - lifted up here (alongside classGroups/
   // teachers, which already lived here) rather than kept local to
@@ -867,8 +865,6 @@ function App() {
   return (
     <div
       className={`flex bg-slate-50 text-slate-900 ${fullWindow ? 'h-screen overflow-hidden' : 'min-h-screen'}`}
-      // Room for Sam's side panel, so it sits beside the page, not on top.
-      style={samDocked ? { paddingRight: 380 } : undefined}
     >
       {schools.length > 0 ? (
         <SidebarDrawer tucked={fullWindow}>
@@ -1177,7 +1173,6 @@ function App() {
         onNavigate={handleNavigate}
         canEdit={!isViewer}
         userId={user?.id}
-        onDockChange={setSamDocked}
         onOpenRef={(ref) => {
           // A section, teacher, subject, rule or version Sam named.
           if (ref.type === 'section') handleOpenSection(ref.id, 'plan')

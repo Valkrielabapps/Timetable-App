@@ -71,7 +71,7 @@ function transcript(messages) {
     .join('\n\n')
 }
 
-export default function SupportWidget({ schoolId, userId, screen, onNavigate, onDataChanged, onOpenRef, onDockChange, canEdit = true }) {
+export default function SupportWidget({ schoolId, userId, screen, onNavigate, onDataChanged, onOpenRef, canEdit = true }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [form, setForm] = useState(null) // null | { category, subject, message }
   // { role, content, ticket?, error?, actions?, choices? } - kept per school
@@ -88,11 +88,11 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
   const [failures, setFailures] = useState(0) // answers in a row that failed
   const [bigText, setBigText] = useState(() => loadPref('rivelle:sam:big-text'))
   const launcherRef = useRef(null)
+  const panelRef = useRef(null)
+  const dragRef = useRef(null)
+  const [panelPosition, setPanelPosition] = useState(null)
   const logRef = useRef(null)
   const savedScroll = useRef(null)
-  // On a wide screen Sam opens as a side panel next to the page, so the
-  // page stays usable; on narrower screens it floats over it.
-  const wide = useMediaQuery('(min-width: 1024px)')
   const online = useOnline()
   const [nextStep, setNextStep] = useState(null)
   const [attachment, setAttachment] = useState(null) // a File for the next message
@@ -112,11 +112,29 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
   const endRef = useRef(null)
   const inputRef = useRef(null)
   const canAsk = schoolId != null
-  const docked = wide && canAsk
 
   useEffect(() => {
-    onDockChange?.(docked && menuOpen)
-  }, [docked, menuOpen, onDockChange])
+    function movePanel(event) {
+      const drag = dragRef.current
+      if (!drag) return
+      const maxLeft = Math.max(8, window.innerWidth - drag.width - 8)
+      const maxTop = Math.max(8, window.innerHeight - drag.height - 8)
+      const left = Math.min(maxLeft, Math.max(8, drag.left + event.clientX - drag.x))
+      const top = Math.min(maxTop, Math.max(8, drag.top + event.clientY - drag.y))
+      setPanelPosition({ left, top })
+    }
+    function stopDragging() {
+      dragRef.current = null
+    }
+    window.addEventListener('pointermove', movePanel)
+    window.addEventListener('pointerup', stopDragging)
+    window.addEventListener('pointercancel', stopDragging)
+    return () => {
+      window.removeEventListener('pointermove', movePanel)
+      window.removeEventListener('pointerup', stopDragging)
+      window.removeEventListener('pointercancel', stopDragging)
+    }
+  }, [])
 
   // Back to the same place in the conversation when it's opened again.
   useLayoutEffect(() => {
@@ -125,10 +143,26 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
     el.scrollTop = savedScroll.current ?? el.scrollHeight
   }, [menuOpen, notesOpen])
 
-  // Going somewhere from the chat: a side panel stays open beside the page;
-  // a floating one gets out of the way.
-  function closeIfFloating() {
-    if (!docked) setMenuOpen(false)
+  // Going somewhere from the chat closes the floating panel.
+  function closeForNavigation() {
+    setMenuOpen(false)
+  }
+
+  function startPanelDrag(event) {
+    if ((event.button != null && event.button !== 0) || (event.target instanceof Element && event.target.closest('button, input, textarea, a, [role="menu"]'))) return
+    const panel = panelRef.current
+    if (!panel) return
+    event.preventDefault()
+    const rect = panel.getBoundingClientRect()
+    dragRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    }
+    setPanelPosition({ left: rect.left, top: rect.top })
   }
 
   // Another school picked: its own conversation.
@@ -148,7 +182,6 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
     if (!menuOpen) return undefined
     function onDown(e) {
       if (form) return
-      if (docked) return
       if (menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false)
     }
     function onKey(e) {
@@ -160,7 +193,7 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [menuOpen, form, docked, importing])
+  }, [menuOpen, form, importing])
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: 'end' })
@@ -480,25 +513,28 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
     <>
       <div
         ref={menuRef}
-        className={docked && menuOpen ? 'fixed inset-y-0 right-0 z-40 flex w-[380px]' : 'fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3'}
+        className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3"
       >
         <AnimatePresence>
           {menuOpen && (
             <motion.div
+              ref={panelRef}
               initial={{ opacity: 0, y: 8, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.98 }}
               transition={{ duration: 0.15, ease: 'easeOut' }}
-              role={docked ? 'complementary' : 'dialog'}
+              role="dialog"
               aria-label={canAsk ? 'Ask Sam' : 'Help'}
-              data-docked={docked ? 'true' : undefined}
-              className={`flex flex-col overflow-hidden bg-white ${
-                docked
-                  ? 'h-full w-full border-l border-slate-200'
-                  : `w-[min(23rem,calc(100vw-2.5rem))] rounded-xl border border-slate-200 shadow-xl max-sm:fixed max-sm:inset-x-2 max-sm:bottom-20 max-sm:top-3 max-sm:w-auto ${canAsk ? 'h-[min(34rem,calc(100dvh-7rem))] max-sm:h-auto' : ''}`
-              } ${bigText ? 'sam-big' : ''}`}
+              style={panelPosition
+                ? { position: 'fixed', left: panelPosition.left, top: panelPosition.top, right: 'auto', bottom: 'auto' }
+                : { position: 'fixed', right: '1.25rem', bottom: '5rem' }}
+              className={`flex w-[min(23rem,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl ${canAsk ? 'h-[min(34rem,calc(100dvh-7rem))]' : ''} ${bigText ? 'sam-big' : ''}`}
             >
-              <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3">
+              <div
+                onPointerDown={startPanelDrag}
+                title="Drag to move"
+                className="flex cursor-grab touch-none select-none items-center gap-3 border-b border-slate-100 px-4 py-3 active:cursor-grabbing"
+              >
                 <span aria-hidden="true" className="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-neutral-900 text-sm font-semibold text-white">
                   {canAsk ? 'S' : '?'}
                 </span>
@@ -722,7 +758,7 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
                                 type="button"
                                 onClick={() => {
                                   onNavigate(step.tab, step.subView || undefined)
-                                  closeIfFloating()
+                                  closeForNavigation()
                                 }}
                                 className="mt-2 rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-700"
                               >
@@ -754,7 +790,7 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
                       <SystemLine
                         key={i}
                         m={m}
-                        onOpen={onNavigate ? () => { onNavigate('timetable'); closeIfFloating() } : null}
+                        onOpen={onNavigate ? () => { onNavigate('timetable'); closeForNavigation() } : null}
                         onWhy={() => ask('Why couldn’t my timetable be made, and what is the smallest change that would fix it?')}
                         onExplainCompromise={() => ask('Which rules were loosened in the new timetable, and what can I do about each?')}
                       />
@@ -790,7 +826,7 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
                                 type="button"
                                 onClick={() => {
                                   onNavigate?.(b.tab, b.subView || undefined)
-                                  closeIfFloating()
+                                  closeForNavigation()
                                 }}
                                 className="rounded-md border border-neutral-900 bg-white px-3 py-1.5 text-xs font-medium text-neutral-900 hover:bg-neutral-50"
                               >
@@ -807,7 +843,7 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
                               onNavigate
                                 ? (tab, sub) => {
                                     onNavigate(tab, sub)
-                                    closeIfFloating()
+                                    closeForNavigation()
                                   }
                                 : null
                             }
@@ -824,7 +860,7 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
                               onOpenRef
                                 ? (ref) => {
                                     onOpenRef(ref)
-                                    closeIfFloating()
+                                    closeForNavigation()
                                   }
                                 : null
                             }
@@ -843,7 +879,7 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
                               onNavigate
                                 ? (tab, sub) => {
                                     onNavigate(tab, sub || undefined)
-                                    closeIfFloating()
+                                    closeForNavigation()
                                   }
                                 : null
                             }
@@ -851,7 +887,7 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
                               onNavigate && card.result?.navigate
                                 ? () => {
                                     onNavigate(card.result.navigate.tab, card.result.navigate.subView || undefined)
-                                    closeIfFloating()
+                                    closeForNavigation()
                                   }
                                 : null
                             }
@@ -1058,7 +1094,6 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
 
         <button
           ref={launcherRef}
-          hidden={docked && menuOpen}
           onClick={() => (menuOpen ? closePanel() : setMenuOpen(true))}
           aria-expanded={menuOpen}
           aria-label={menuOpen ? 'Close help' : canAsk ? 'Ask Sam' : 'Open help menu'}
@@ -1105,19 +1140,6 @@ function useOnline() {
     }
   }, [])
   return online
-}
-
-function useMediaQuery(query) {
-  const get = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(query).matches
-  const [matches, setMatches] = useState(get)
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return undefined
-    const mq = window.matchMedia(query)
-    const on = () => setMatches(mq.matches)
-    mq.addEventListener?.('change', on)
-    return () => mq.removeEventListener?.('change', on)
-  }, [query])
-  return matches
 }
 
 const SLOW_MS = 8000
