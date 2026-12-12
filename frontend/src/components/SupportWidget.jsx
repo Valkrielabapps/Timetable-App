@@ -507,7 +507,6 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
     'What should I do next?',
     ...(SUGGESTIONS[screen] || DEFAULT_SUGGESTIONS),
   ].slice(0, 5)
-  const step = nextStep?.next
 
   return (
     <>
@@ -731,42 +730,6 @@ export default function SupportWidget({ schoolId, userId, screen, onNavigate, on
                           {canEdit && <li>· Make changes for you, after you check and Apply</li>}
                           <li>· You can always do it yourself on the screens too</li>
                         </ul>
-                        <p className="mt-2 text-xs text-slate-500" data-testid="sam-privacy-note">
-                          Sam sends your question and the school details it needs to our AI provider to answer. Please
-                          don’t share phone numbers or personal details. <button type="button" onClick={openAbout} className="underline">Your data</button>
-                        </p>
-                        {step && (
-                          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3" data-testid="sam-next-step">
-                            <p className="text-xs font-medium text-slate-500">
-                              Next step{nextStep.total ? ` · ${nextStep.done} of ${nextStep.total} done` : ''}
-                            </p>
-                            {nextStep.steps?.length > 0 && (
-                              <ol className="mt-1.5 space-y-0.5 text-xs" aria-label="Setup steps">
-                                {nextStep.steps.map((st) => (
-                                  <li key={st.title} className={st.done ? 'text-slate-400 line-through' : 'text-slate-700'}>
-                                    <span aria-hidden="true">{st.done ? '✓ ' : '○ '}</span>
-                                    <span className="sr-only">{st.done ? 'Done: ' : 'Not done yet: '}</span>
-                                    {st.title}
-                                  </li>
-                                ))}
-                              </ol>
-                            )}
-                            <p className="mt-1.5 text-sm font-medium text-slate-900">{step.title}</p>
-                            <p className="mt-0.5 text-xs text-slate-600">{step.why}</p>
-                            {step.tab && onNavigate && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onNavigate(step.tab, step.subView || undefined)
-                                  closeForNavigation()
-                                }}
-                                className="mt-2 rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-700"
-                              >
-                                Take me there
-                              </button>
-                            )}
-                          </div>
-                        )}
                         <div className="mt-3 flex flex-col items-start gap-2">
                           {suggestions.map((q) => (
                             <button

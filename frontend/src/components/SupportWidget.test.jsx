@@ -119,18 +119,6 @@ describe('SupportWidget', () => {
     expect(screen.getByRole('button', { name: 'Send this to the support team' })).toBeInTheDocument()
   })
 
-  it('shows the next step and takes the user there', async () => {
-    api.samNext.mockResolvedValueOnce({ stage: 'setting_up', done: 3, total: 6, next: { title: 'Add your teachers', why: 'Type them in or upload your staff list.', tab: 'entry', subView: 'teachers' } })
-    const onNavigate = vi.fn()
-    render(<SupportWidget schoolId={3} onNavigate={onNavigate} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
-    const card = await screen.findByTestId('sam-next-step')
-    expect(card).toHaveTextContent('3 of 6 done')
-    expect(card).toHaveTextContent('Add your teachers')
-    fireEvent.click(screen.getByRole('button', { name: 'Take me there' }))
-    expect(onNavigate).toHaveBeenCalledWith('entry', 'teachers')
-  })
-
   it('sends the latest upload with the question, and offers to explain it', async () => {
     _resetSamBus()
     api.askSam.mockResolvedValue({ reply: 'Save it as .docx and upload again.', ticket: null })
@@ -355,15 +343,6 @@ describe('SupportWidget', () => {
     expect(screen.getByLabelText('Your question')).toBeInTheDocument()
   })
 
-  it('shows every setup step with what is done in the next-step card', async () => {
-    api.samNext.mockResolvedValueOnce({ stage: 'setting_up', done: 1, total: 6, next: { title: 'Set your school week', why: 'Pick the days.', tab: 'entry', subView: 'setup' },
-      steps: [{ title: 'Add your classes and sections', done: true }, { title: 'Set your school week', done: false }] })
-    render(<SupportWidget schoolId={3} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
-    const list = await screen.findByRole('list', { name: 'Setup steps' })
-    expect(within(list).getByText('Add your classes and sections').closest('li')).toHaveClass('line-through')
-  })
-
   it('turns failures into words people can act on', () => {
     expect(friendlyError(new TypeError('Failed to fetch'))).toMatch(/Check your internet connection/)
     expect(friendlyError(Object.assign(new Error('timeout'), { timeout: true }))).toMatch(/internet is slow/)
@@ -473,9 +452,6 @@ describe('SupportWidget', () => {
     expect(panel.style.left).toBe('40px')
     expect(panel.style.top).toBe('30px')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Take me there' }))
-    expect(onNavigate).toHaveBeenCalledWith('entry', 'teachers')
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ask Sam' })).not.toBeInTheDocument())
   })
 
   it('keeps an unsent message when closed and opened again', async () => {
@@ -626,7 +602,7 @@ describe('SupportWidget', () => {
     api.samConfirm.mockResolvedValueOnce({ message: 'Your week is saved.', details: [], undo_token: null })
     render(<SupportWidget schoolId={3} />)
     fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
-    await screen.findByTestId('sam-next-step')
+    await waitFor(() => expect(api.samNext).toHaveBeenCalled())
     fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'mon to fri 8 periods' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await screen.findByTestId('sam-action')
@@ -685,8 +661,8 @@ describe('SupportWidget', () => {
     })
     render(<SupportWidget schoolId={3} />)
     fireEvent.click(screen.getByRole('button', { name: 'Ask Sam' }))
-    expect(screen.getByTestId('sam-privacy-note')).toHaveTextContent('don’t share phone numbers')
-    fireEvent.click(screen.getByRole('button', { name: 'Your data' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'What Sam can do' }))
     const p = await screen.findByTestId('sam-about-privacy')
     expect(p).toHaveTextContent('Never sent')
     expect(p).toHaveTextContent('Phone numbers')
