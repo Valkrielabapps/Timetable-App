@@ -168,13 +168,16 @@ final class AppStore: ObservableObject {
                 ?? versionRows.filter { $0.status == "draft" }.max(by: { ($0.versionNumber ?? $0.id) < ($1.versionNumber ?? $1.id) })
             var timetable: Timetable?
             if let version {
-                timetable = try await api.get("timetables/\(version.id)")
+                // Changed as a local copy, then stored: reading and writing
+                // `timetable` in one statement is an overlapping access.
+                var loaded: Timetable = try await api.get("timetables/\(version.id)")
                 let names = Dictionary(uniqueKeysWithValues: sectionRows.map { ($0.id, $0.label) })
-                timetable?.entries = timetable?.entries.map { row in
+                loaded.entries = loaded.entries.map { row in
                     var updated = row
                     updated.classGroupName = names[row.classGroupId] ?? row.classGroupName
                     return updated
-                } ?? []
+                }
+                timetable = loaded
             }
             let parts = Dictionary(gradeRows.compactMap { row -> (String, String)? in
                 guard let category = row.category else { return nil }
