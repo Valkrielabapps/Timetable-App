@@ -233,7 +233,7 @@ struct MyCoverItem: Identifiable, Hashable {
 struct AbsenceSelection {
     var allDay: Bool
     var periodIds: Set<Int>
-    var isAway(_ periodId: Int) -> Bool { allDay || periodIds.contains(periodId) }
+    func isAway(_ periodId: Int) -> Bool { allDay || periodIds.contains(periodId) }
 }
 
 enum AppTab: Hashable {

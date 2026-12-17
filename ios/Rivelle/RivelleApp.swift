@@ -165,7 +165,7 @@ private struct ForgotPasswordView: View {
         do {
             try await store.requestPasswordReset(email: email)
             submitted = true
-        } catch { error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
     }
 }
 

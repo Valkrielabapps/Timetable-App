@@ -320,7 +320,7 @@ struct CoverView: View {
             let result = try await store.emailCover(date: dateString, category: part.apiValue)
             if let reason = result.reason ?? result.error { note = reason }
             else { note = "Sent to \(result.sent.count) teachers. \(result.noEmail.count) have no email address." }
-        } catch { error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
         busy = nil
     }
 
