@@ -8,6 +8,8 @@ import ResetPasswordPage from './components/ResetPasswordPage'
 import PrivacyPolicyPage from './components/PrivacyPolicyPage'
 import TermsOfServicePage from './components/TermsOfServicePage'
 import AcceptTermsPage from './components/AcceptTermsPage'
+import StaffPortal from './staff/StaffPortal'
+import { readPortal, savePortal } from './staff/portal'
 import PricingPage from './components/PricingPage'
 import SupportPage from './components/SupportPage'
 import WhyTimetablzPage from './components/WhyTimetablzPage'
@@ -114,6 +116,9 @@ function SidebarDrawer({ tucked, children }) {
 function App() {
   const queryClient = useQueryClient()
   const [user, setUser] = useState(null)
+  // How this person signed in: as an admin (the workspace below) or as staff
+  // (the portal that mirrors the phone app). Chosen on the login page.
+  const [portal, setPortal] = useState(readPortal)
   const [checkingSession, setCheckingSession] = useState(true)
 
   const [schools, setSchools] = useState([])
@@ -297,19 +302,19 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!user) return
+    if (!user || portal === 'staff') return
     loadSchools()
-  }, [user])
+  }, [user, portal])
 
   useEffect(() => {
-    if (!selectedSchoolId) return
+    if (!selectedSchoolId || portal === 'staff') return
     // So Setup's week structure is already there the first time it's opened,
     // and the timetable by the time the Timetable tab is.
     prefetchTimetableStructure(selectedSchoolId)
     prefetchCurrentTimetable(queryClient, selectedSchoolId)
     setSchoolDataReady(false)
     loadSchoolData(selectedSchoolId)
-  }, [selectedSchoolId])
+  }, [selectedSchoolId, portal])
 
   async function loadSchools() {
     try {
@@ -741,7 +746,8 @@ function App() {
       return (
         <AuthPage
           initialMode={authMode}
-          onAuthenticated={(u) => {
+          onAuthenticated={(u, as) => {
+            setPortal(as === 'staff' ? 'staff' : 'admin')
             enterApp()
             setUser(u)
           }}
@@ -780,6 +786,21 @@ function App() {
   // every CTA opening the app.
   if (!enteredApp) {
     return <LandingPage signedIn onGetStarted={enterApp} onSignIn={enterApp} />
+  }
+
+  // Signed in as staff: the portal that mirrors the phone app, instead of the
+  // admin workspace. "Open the admin workspace" in its Settings switches back.
+  if (portal === 'staff') {
+    return (
+      <StaffPortal
+        user={user}
+        onSignOut={handleLogout}
+        onOpenAdmin={() => {
+          savePortal('admin')
+          setPortal('admin')
+        }}
+      />
+    )
   }
 
   const isViewer = selectedSchool?.role === 'viewer'
@@ -903,6 +924,10 @@ function App() {
             setTab('settings')
           }}
           onSignOut={handleLogout}
+          onOpenStaff={() => {
+            savePortal('staff')
+            setPortal('staff')
+          }}
           readOnly={isViewer}
         />
         </SidebarDrawer>

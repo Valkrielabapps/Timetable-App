@@ -84,6 +84,7 @@ export default function Sidebar({
   onGoToDemo,
   onGoToSettings,
   onSignOut,
+  onOpenStaff,
   readOnly = false,
 }) {
   const [expanded, setExpanded] = useState({})
@@ -593,6 +594,14 @@ export default function Sidebar({
         >
           + Add another school
         </button>
+        {onOpenStaff && (
+          <button
+            onClick={onOpenStaff}
+            className="px-1 text-left text-xs text-slate-400 hover:text-slate-700"
+          >
+            Open the staff view
+          </button>
+        )}
         <button
           onClick={onSignOut}
           className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-800"
