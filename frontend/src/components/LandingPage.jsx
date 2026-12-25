@@ -524,14 +524,10 @@ function MetricsSection() {
 /**
  * "Why schools choose Rivelle", laid out like Deel's hero: a black panel
  * on the left with the claim, a pick-what-you-need grid and the call to
- * action; a photo on the right with the product floating over it as small
- * cards. Black and white throughout - green only on the "generated" tick,
- * the one place it means something.
- *
- * The photo is /media/why-person.jpg (frontend/public/media), an
- * AI-generated photo, shown in full colour. Until that file exists the
- * panel shows a plain dark gradient behind the cards, so nothing looks
- * broken.
+ * action; on the right, a real-looking weekly timetable with the product's
+ * checks floating over it as small cards. Black and white chrome - green
+ * only on the "generated" tick, the one place it means something. The grid
+ * uses soft subject tints, as the product does.
  */
 const WHY_FEATURES = [
   'No double-booking',
@@ -549,16 +545,103 @@ function WhyCard({ className = '', delay = 0, children }) {
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, amount: 0.4 }}
       transition={{ duration: 0.45, delay }}
-      className={`absolute rounded-2xl bg-white shadow-[0_18px_50px_-18px_rgba(0,0,0,0.45)] ${className}`}
+      className={`absolute rounded-2xl bg-white border border-neutral-200/70 shadow-[0_18px_50px_-18px_rgba(0,0,0,0.3)] ${className}`}
     >
       {children}
     </motion.div>
   )
 }
 
-function WhyChoose({ onGetStarted }) {
-  const [photo, setPhoto] = useState(true)
+const WHY_TT_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const WHY_TT_TONES = {
+  Eng: 'bg-blue-100',
+  Mat: 'bg-amber-100',
+  Phy: 'bg-violet-100',
+  Che: 'bg-emerald-100',
+  Bio: 'bg-lime-100',
+  Hin: 'bg-rose-100',
+  CS: 'bg-sky-100',
+  Eco: 'bg-orange-100',
+  PE: 'bg-neutral-200',
+  Lib: 'bg-neutral-100',
+}
+// One class, one week. Tuesday P3-P4 is the lab double; PE never follows lunch (P5).
+const WHY_TT_ROWS = [
+  ['P1', ['Eng', 'Mat', 'Phy', 'Hin', 'CS', 'Eng']],
+  ['P2', ['Mat', 'Eng', 'Che', 'Eng', 'Mat', 'Bio']],
+  ['P3', ['Che', 'Phy', 'Mat', 'Bio', 'Eng', 'Mat']],
+  ['P4', ['Bio', 'Phy', 'Eng', 'Mat', 'Hin', 'Che']],
+  ['Lunch'],
+  ['P5', ['Hin', 'Bio', 'Hin', 'Che', 'Phy', 'Eco']],
+  ['P6', ['Mat', 'CS', 'Bio', 'Phy', 'Mat', 'Eng']],
+  ['P7', ['PE', 'Eco', 'CS', 'PE', 'Eco', 'Lib']],
+]
 
+function WhyTimetable() {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 18 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.3 }}
+      transition={{ duration: 0.55 }}
+      role="img"
+      aria-label="Example weekly timetable for Grade 11 A with no clashes"
+      className="absolute inset-x-5 bottom-[112px] top-[140px] flex flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-[0_24px_60px_-28px_rgba(0,0,0,0.35)] sm:inset-x-8 sm:bottom-[124px] sm:top-[150px]"
+    >
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-neutral-100 bg-neutral-50 px-4 py-2.5">
+        <span className="h-2.5 w-2.5 rounded-full bg-neutral-300" />
+        <span className="h-2.5 w-2.5 rounded-full bg-neutral-300" />
+        <span className="h-2.5 w-2.5 rounded-full bg-neutral-300" />
+        <span className="ml-3 text-[12px] font-medium text-neutral-500">Grade 11 A · Week timetable</span>
+      </div>
+      <div
+        className="grid min-h-0 flex-1 gap-1 p-3"
+        style={{
+          gridTemplateColumns: '30px repeat(6, minmax(0, 1fr))',
+          gridTemplateRows: '20px repeat(4, minmax(0, 1fr)) 18px repeat(3, minmax(0, 1fr))',
+        }}
+      >
+        <span />
+        {WHY_TT_DAYS.map((d) => (
+          <span key={d} className="flex items-center justify-center text-[10px] font-semibold uppercase tracking-wide text-neutral-400 sm:text-[11px]">
+            {d}
+          </span>
+        ))}
+        {WHY_TT_ROWS.map(([label, cells]) =>
+          cells ? (
+            <Fragment key={label}>
+              <span className="flex items-center text-[10px] font-medium text-neutral-400">{label}</span>
+              {cells.map((subject, day) => {
+                if (label === 'P4' && day === 1) return null
+                const lab = label === 'P3' && day === 1
+                return (
+                  <span
+                    key={day}
+                    className={`flex flex-col items-center justify-center rounded-md px-0.5 text-center text-[11px] font-medium leading-tight text-neutral-800 sm:text-[12px] ${WHY_TT_TONES[subject]} ${
+                      lab ? 'row-span-2 ring-2 ring-neutral-950' : ''
+                    }`}
+                  >
+                    {subject}
+                    {lab && <span className="mt-0.5 text-[9px] font-semibold uppercase tracking-wide text-neutral-600">Lab</span>}
+                  </span>
+                )
+              })}
+            </Fragment>
+          ) : (
+            <span
+              key={label}
+              className="col-span-full flex items-center justify-center rounded-md bg-neutral-100 text-[9px] font-semibold uppercase tracking-[0.18em] text-neutral-400"
+            >
+              {label}
+            </span>
+          ),
+        )}
+      </div>
+    </motion.div>
+  )
+}
+
+function WhyChoose({ onGetStarted }) {
   return (
     <section className="bg-white px-3 py-6 sm:px-5">
       <div className="mx-auto grid max-w-[1600px] gap-3 lg:grid-cols-2">
@@ -597,19 +680,11 @@ function WhyChoose({ onGetStarted }) {
           <p className="mt-4 max-w-xl text-center text-sm text-white/55">14 days free · No card needed</p>
         </div>
 
-        {/* Right: a person, with the product floating over the photo */}
-        <div className="relative min-h-[560px] overflow-hidden rounded-3xl bg-gradient-to-br from-neutral-800 to-neutral-950 lg:min-h-[640px]">
-          {photo && (
-            <img
-              src="/media/why-person.jpg"
-              alt=""
-              onError={() => setPhoto(false)}
-              className="absolute inset-0 h-full w-full object-cover object-[55%_45%]"
-              loading="lazy"
-            />
-          )}
+        {/* Right: the product itself, with the checks floating over it */}
+        <div className="relative min-h-[560px] overflow-hidden rounded-3xl bg-gradient-to-br from-neutral-100 to-neutral-200 lg:min-h-[640px]">
+          <WhyTimetable />
 
-          <WhyCard className="left-6 top-6 w-[min(300px,calc(100%-3rem))] p-5 sm:left-8 sm:top-8">
+          <WhyCard className="left-5 top-5 w-[min(280px,calc(100%-2.5rem))] p-5 sm:left-8 sm:top-8 sm:w-[min(300px,calc(100%-4rem))]">
             <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
               <span className="text-[12px] font-semibold uppercase tracking-[0.1em] text-neutral-500">Timetable generated</span>
               <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500">
@@ -622,22 +697,24 @@ function WhyChoose({ onGetStarted }) {
             <p className="mt-2 text-[13px] text-neutral-500">18 sections · 32 teachers</p>
           </WhyCard>
 
-          {[
-            ['Electives', 'left-6 top-[218px] sm:left-8', 0.1],
-            ['Lab double periods', 'left-6 top-[278px] sm:left-24', 0.18],
-            ['Substitutes', 'left-6 top-[338px] sm:left-14', 0.26],
-          ].map(([label, pos, delay]) => (
-            <WhyCard key={label} className={`${pos} flex items-center gap-2.5 px-4 py-2.5`} delay={delay}>
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-neutral-950">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M20 6 9 17l-5-5" />
-                </svg>
-              </span>
-              <span className="text-[14px] font-medium text-neutral-900">{label}</span>
-            </WhyCard>
-          ))}
+          <div className="absolute right-8 top-8 hidden flex-col items-end gap-2 xl:flex">
+            {[
+              ['Electives', 0.1],
+              ['Lab double periods', 0.18],
+              ['Substitutes', 0.26],
+            ].map(([label, delay]) => (
+              <WhyCard key={label} className="relative flex items-center gap-2.5 px-4 py-2.5" delay={delay}>
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-neutral-950">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M20 6 9 17l-5-5" />
+                  </svg>
+                </span>
+                <span className="text-[14px] font-medium text-neutral-900">{label}</span>
+              </WhyCard>
+            ))}
+          </div>
 
-          <WhyCard className="bottom-[150px] left-6 hidden px-4 py-3 sm:block sm:left-8" delay={0.2}>
+          <WhyCard className="bottom-8 left-8 hidden px-4 py-3 md:block" delay={0.2}>
             <p className="text-[12px] text-neutral-500">Physics Lab · Grade 11 A</p>
             <p className="mt-0.5 text-[15px] font-semibold text-neutral-950">Double period, Tue P3–P4</p>
             <span className="mt-2 inline-block rounded-full border border-neutral-950 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-neutral-950">
@@ -645,7 +722,7 @@ function WhyChoose({ onGetStarted }) {
             </span>
           </WhyCard>
 
-          <WhyCard className="bottom-6 right-6 w-[min(300px,calc(100%-3rem))] px-5 py-4 sm:bottom-8 sm:right-8" delay={0.3}>
+          <WhyCard className="bottom-5 right-5 w-[min(300px,calc(100%-2.5rem))] px-5 py-4 sm:bottom-8 sm:right-8" delay={0.3}>
             <p className="text-[12px] font-semibold uppercase tracking-[0.1em] text-neutral-500">Rules in plain English</p>
             <p className="mt-2 text-[17px] font-medium leading-snug text-neutral-950">&ldquo;No PE right after lunch.&rdquo;</p>
             <p className="mt-1 text-[13px] text-neutral-500">Read, checked and applied to every section</p>
