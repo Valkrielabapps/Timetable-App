@@ -574,10 +574,7 @@ function WhyTimetable() {
       className="absolute inset-5 flex flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-[0_24px_60px_-28px_rgba(0,0,0,0.35)] sm:inset-8"
     >
       <div className="flex shrink-0 items-center gap-1.5 border-b border-neutral-100 bg-neutral-50 px-4 py-2.5">
-        <span className="h-2.5 w-2.5 rounded-full bg-neutral-300" />
-        <span className="h-2.5 w-2.5 rounded-full bg-neutral-300" />
-        <span className="h-2.5 w-2.5 rounded-full bg-neutral-300" />
-        <span className="ml-3 text-[12px] font-medium text-neutral-500">Grade 11 A · Week timetable</span>
+        <span className="text-[12px] font-medium text-neutral-500">Grade 11 A · Week timetable</span>
       </div>
       <div
         className="grid min-h-0 flex-1 gap-1 p-3"
