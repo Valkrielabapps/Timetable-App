@@ -80,6 +80,7 @@ export default function Sidebar({
   activeTab,
   onGoToDashboard,
   onGoToCalendar,
+  onGoToLessonPlans,
   planBadge,
   onGoToDemo,
   onGoToSettings,
@@ -262,6 +263,18 @@ export default function Sidebar({
             <>
               <rect x="3" y="5" width="18" height="16" rx="2" />
               <path d="M8 3v4M16 3v4M3 10h18" />
+            </>
+          }
+        />
+        <NavItem
+          label="Lesson plans"
+          testId="nav-lesson-plans"
+          active={activeTab === 'lessonplans'}
+          onClick={onGoToLessonPlans}
+          icon={
+            <>
+              <path d="M6 3h9l4 4v14H6z" />
+              <path d="M14 3v5h5M9 13h7M9 17h7" />
             </>
           }
         />

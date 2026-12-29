@@ -16,5 +16,6 @@ object AppViewModels {
         initializer { CoverViewModel(container()) }
         initializer { MySubstitutionsViewModel(container()) }
         initializer { TimetableViewModel() }
+        initializer { LessonPlansViewModel(container()) }
     }
 }

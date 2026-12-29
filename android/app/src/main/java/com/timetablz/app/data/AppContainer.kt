@@ -27,4 +27,5 @@ class AppContainer(context: Context) {
     val auth = AuthRepository(api, tokens, store, db.cache(), Network.json)
     val schools = SchoolRepository(api, db.cache(), Network.json)
     val cover = CoverRepository(api, db.cache(), Network.json)
+    val lessonPlans = LessonPlanRepository(api)
 }

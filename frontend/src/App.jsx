@@ -19,6 +19,8 @@ import Sidebar from './components/Sidebar'
 import FirstRunWelcome from './components/FirstRunWelcome'
 import DashboardTab from './components/DashboardTab'
 import CalendarTab from './components/CalendarTab'
+import LessonPlansPage from './lessonPlans/LessonPlansPage'
+import { whoAmI } from './staff/staffLogic'
 import DemoTab from './components/DemoTab'
 import SettingsTab from './components/SettingsTab'
 import SupportWidget from './components/SupportWidget'
@@ -905,7 +907,7 @@ function App() {
             setDataEntrySubView('plan')
             // From the Dashboard or Settings there's nothing section-
             // specific to show, so picking a section opens its plan.
-            if (['dashboard', 'start', 'calendar', 'settings', 'demo', 'constraints'].includes(tab)) setTab('entry')
+            if (['dashboard', 'start', 'calendar', 'lessonplans', 'settings', 'demo', 'constraints'].includes(tab)) setTab('entry')
           }}
           onAddClassGroup={handleAddClassGroup}
           onAddClassGroups={handleAddClassGroups}
@@ -917,6 +919,7 @@ function App() {
           activeTab={tab}
           onGoToDashboard={() => setTab('dashboard')}
           onGoToCalendar={() => setTab('calendar')}
+          onGoToLessonPlans={() => setTab('lessonplans')}
           planBadge={<FreeCountdown entitlements={entitlements} onUpgrade={openBilling} />}
           onGoToDemo={() => setTab('demo')}
           onGoToSettings={() => {
@@ -1165,6 +1168,14 @@ function App() {
                     teachers={teachers}
                     classGroups={classGroups}
                     onNavigate={handleNavigate}
+                  />
+                )}
+                {tab === 'lessonplans' && (
+                  <LessonPlansPage
+                    schoolId={selectedSchoolId}
+                    teachers={teachers}
+                    me={whoAmI(teachers ?? [], user?.email, null)}
+                    canReview={!isViewer}
                   />
                 )}
                 {tab === 'demo' && <DemoTab />}

@@ -29,6 +29,8 @@ fun MenuScreen(school: School, user: User?, me: Teacher?, onOpen: (String) -> Un
         add(Triple(Routes.MY_TIMETABLE, me?.let { "Your week, as ${it.name}" } ?: "Your own week", null))
         add(Triple(Routes.TEACHERS, "Any teacher's week", null))
         add(Triple(Routes.CLASSES, "Any section's week", null))
+        add(Triple(Routes.LESSON_PLANS, "Write or upload your plan for the day or week", null))
+        if (school.isAdmin) add(Triple(Routes.REVIEW_PLANS, "Read teachers' plans, approve or ask for changes", "Admin"))
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),

@@ -321,6 +321,18 @@ struct MenuView: View {
             NavigationLink(value: TimetableMode.sections) {
                 MenuRow(icon: "rectangle.grid.1x2", title: "Class timetables", detail: "View any section’s week")
             }
+            NavigationLink {
+                MyLessonPlansView()
+            } label: {
+                MenuRow(icon: "doc.text", title: "Lesson plans", detail: "Write or upload your plan for the day or week")
+            }
+            if store.isAdmin {
+                NavigationLink {
+                    ReviewLessonPlansView()
+                } label: {
+                    MenuRow(icon: "checkmark.seal", title: "Review lesson plans", detail: "Read teachers’ plans, approve or ask for changes", badge: "Admin")
+                }
+            }
             Section {
                 if let message = store.errorMessage { ErrorBanner(message: message) }
                 if store.snapshot?.timetable == nil {

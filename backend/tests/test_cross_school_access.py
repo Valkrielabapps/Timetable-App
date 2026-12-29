@@ -10,6 +10,7 @@ the day it's added; one that takes an id this file doesn't know fails until
 it's taught here.
 """
 import re
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,6 +19,7 @@ from sqlalchemy import select
 
 from app.core.database import Base, SessionLocal
 from app.main import app
+from app.models.lesson_plan import LessonPlan, LessonPlanFile
 from app.models.outreach import OutreachMessage, OutreachSchool
 from app.models.payment import Invoice, PaymentOrder, PlanOffer
 from app.models.problems import ProblemEvent
@@ -79,8 +81,14 @@ def seed(db, sid, owner_id, staff_id, tag, teacher_name):
     note = SamNote(school_id=sid, text=f"{tag} note")
     prospect = OutreachSchool(name=f"{tag} prospect")
     membership = SchoolMembership(school_id=sid, user_id=staff_id, role="viewer")
+    plan = LessonPlan(school_id=sid, teacher_id=teacher.id, teacher_name=teacher_name, author_user_id=owner_id,
+                      title=f"{tag} plan", date_from=date(2026, 11, 10), date_to=date(2026, 11, 10), status="submitted")
     db.add_all([requirement, block, entry, entry2, freeze, log, invite, order, invoice, offer, problem, rule_event,
-                prospect, membership, alias, note])
+                prospect, membership, alias, note, plan])
+    db.flush()
+    plan_file = LessonPlanFile(plan_id=plan.id, filename=f"{tag}.pdf", content_type="application/pdf", size_bytes=1,
+                               storage_key=f"lesson-plans/{sid}/{plan.id}/x.pdf")
+    db.add(plan_file)
     db.flush()
     message = OutreachMessage(school_id=prospect.id, to_email="p@example.com", subject="Hi", body="Hi")
     db.add(message)
@@ -93,7 +101,7 @@ def seed(db, sid, owner_id, staff_id, tag, teacher_name):
         "invoice_id": invoice.id, "order_id": order.order_id, "offer_id": offer.id, "problem_id": problem.id,
         "event_id": rule_event.id, "message_id": message.id, "user_id": staff_id,
         "elective_block_id": block.id, "elective_option_id": block.options[0].id, "log_id": log.id,
-        "alias_id": alias.id, "note_id": note.id,
+        "alias_id": alias.id, "note_id": note.id, "plan_id": plan.id, "file_id": plan_file.id,
     }
 
 
@@ -309,6 +317,9 @@ VIEWER_MAY = {
     ("POST", "/api/schools"),  # starting a school of their own
     ("POST", "/api/schools/{school_id}/support-snapshot"),  # asking support for help; changes nothing
     ("POST", "/api/schools/{school_id}/sam/feedback"),  # rating one of Sam's answers; changes nothing
+    # A teacher hands in their own lesson plan. Changing, attaching to or deleting
+    # someone else's is still refused: only the author can, which this test checks too.
+    ("POST", "/api/schools/{school_id}/lesson-plans"),
 }
 
 

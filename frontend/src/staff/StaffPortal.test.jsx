@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   getTimetable: vi.fn(),
   listSubstitutionLogs: vi.fn(),
   getGradeCategories: vi.fn(),
+  listLessonPlans: vi.fn(),
 }))
 vi.mock('../api', () => ({ api }))
 
@@ -41,6 +42,7 @@ function setup({ role = 'viewer', email = 'rao@school.edu', schools } = {}) {
   api.getTimetable.mockResolvedValue({ id: 9, entries: ENTRIES })
   api.listSubstitutionLogs.mockResolvedValue(LOGS)
   api.getGradeCategories.mockResolvedValue([])
+  api.listLessonPlans.mockResolvedValue([])
   const onSignOut = vi.fn()
   const onOpenAdmin = vi.fn()
   render(<StaffPortal user={{ id: 1, email, name: 'Priya Rao' }} onSignOut={onSignOut} onOpenAdmin={onOpenAdmin} />)
@@ -128,5 +130,20 @@ describe('the staff portal', () => {
   it('says so when the account has no school', async () => {
     setup({ schools: [] })
     expect(await screen.findByText('No school yet')).toBeInTheDocument()
+  })
+  it('lets a teacher open their lesson plans, but not the review page', async () => {
+    setup()
+    expect(await screen.findByRole('heading', { name: 'Hello, Priya' })).toBeInTheDocument()
+    expect(screen.queryByText('Review lesson plans')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByText('Lesson plans'))
+    expect(await screen.findByRole('button', { name: 'New lesson plan' })).toBeInTheDocument()
+    expect(api.listLessonPlans).toHaveBeenCalledWith(1, { mine: true })
+  })
+
+  it('gives an admin the review page for lesson plans', async () => {
+    setup({ role: 'admin' })
+    await userEvent.click(await screen.findByText('Review lesson plans'))
+    expect(await screen.findByText('No lesson plans have been handed in yet.')).toBeInTheDocument()
+    expect(api.listLessonPlans).toHaveBeenCalledWith(1, { mine: false })
   })
 })

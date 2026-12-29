@@ -23,7 +23,7 @@ from sqlalchemy import select, update, delete
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.models import outreach, payment, problems, school, user  # noqa: F401 - registers every table
+from app.models import lesson_plan, outreach, payment, problems, school, user  # noqa: F401 - registers every table
 
 KEEP = {"invoices", "payment_orders", "terms_acceptances"}
 

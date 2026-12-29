@@ -71,6 +71,18 @@ class Settings(BaseSettings):
     ai_calls_per_hour: int = 300
     ai_calls_per_day: int = 2000
 
+    # Where uploaded lesson plans (and any future uploaded documents) are kept:
+    # Cloudflare R2, which speaks the S3 API. Unset = uploading a file answers
+    # 503 "storage isn't set up" while written lesson plans still work. Railway's
+    # own disk is wiped on every deploy, so it is never used for real files.
+    # See app/services/file_storage.py.
+    r2_account_id: str | None = None
+    r2_access_key_id: str | None = None
+    r2_secret_access_key: str | None = None
+    r2_bucket: str | None = None
+    # Local development and tests only: keep files in this folder instead.
+    file_storage_dir: str | None = None
+
     # Sentry DSN for error tracking. Unset by default, which disables Sentry
     # entirely (see app/core/observability.py) - so local dev, tests and CI
     # never report anything, and a missing DSN is a supported state rather

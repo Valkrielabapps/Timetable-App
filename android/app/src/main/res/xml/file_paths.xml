@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Lesson-plan documents are saved here only to be opened, then left for the system to clear. -->
+    <cache-path name="lesson_plans" path="lesson-plans/" />
+</paths>

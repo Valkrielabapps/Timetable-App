@@ -13,6 +13,8 @@
 		A10000000000000000000005 /* CoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* CoverView.swift */; };
 		A10000000000000000000006 /* MyCoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* MyCoverView.swift */; };
 		A10000000000000000000007 /* RivelleAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* RivelleAppDelegate.swift */; };
+		A10000000000000000000011 /* LessonPlans.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* LessonPlans.swift */; };
+		A10000000000000000000012 /* LessonPlanViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* LessonPlanViews.swift */; };
 		A10000000000000000000008 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* Assets.xcassets */; };
 		A10000000000000000000009 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
@@ -25,6 +27,8 @@
 		A20000000000000000000005 /* CoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverView.swift; sourceTree = "<group>"; };
 		A20000000000000000000006 /* MyCoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyCoverView.swift; sourceTree = "<group>"; };
 		A20000000000000000000007 /* RivelleAppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RivelleAppDelegate.swift; sourceTree = "<group>"; };
+		A20000000000000000000011 /* LessonPlans.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LessonPlans.swift; sourceTree = "<group>"; };
+		A20000000000000000000012 /* LessonPlanViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LessonPlanViews.swift; sourceTree = "<group>"; };
 		A20000000000000000000008 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A20000000000000000000009 /* Rivelle.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Rivelle.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000010 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -55,6 +59,8 @@
 				A20000000000000000000005 /* CoverView.swift */,
 				A20000000000000000000006 /* MyCoverView.swift */,
 				A20000000000000000000007 /* RivelleAppDelegate.swift */,
+				A20000000000000000000011 /* LessonPlans.swift */,
+				A20000000000000000000012 /* LessonPlanViews.swift */,
 				A20000000000000000000008 /* Assets.xcassets */,
 				A20000000000000000000010 /* PrivacyInfo.xcprivacy */,
 			);
@@ -97,6 +103,8 @@
 				A10000000000000000000005 /* CoverView.swift in Sources */,
 				A10000000000000000000006 /* MyCoverView.swift in Sources */,
 				A10000000000000000000007 /* RivelleAppDelegate.swift in Sources */,
+				A10000000000000000000011 /* LessonPlans.swift in Sources */,
+				A10000000000000000000012 /* LessonPlanViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

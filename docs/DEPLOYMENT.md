@@ -252,3 +252,34 @@ than one backend instance each would enforce its own allowance and the
 effective limit would multiply by the instance count; Redis is the fix at
 that point - the same threshold at which the background solver thread in
 `routers/timetables.py` needs a real task queue.
+
+## 6. Lesson plan documents (Cloudflare R2)
+
+Teachers can write a lesson plan in the app, or upload documents (Word, Excel,
+PowerPoint, PDF, pictures, text). Written plans need nothing extra. Uploaded
+documents are kept in a private Cloudflare R2 bucket, because Railway's own disk
+is wiped on every deploy. Until the four settings below are set, uploading
+answers "Uploading documents isn't switched on yet" and everything else works.
+
+1. In the Cloudflare dashboard, open **R2 Object Storage** and create a bucket
+   (for example `rivelle-lesson-plans`). Leave it **private**; do not turn on
+   public access or a public domain. Files are only ever read back through the
+   Rivelle API, after it checks who is asking.
+2. In R2, choose **Manage API tokens** and create a token with **Object Read &
+   Write**, limited to that bucket. Note the **Access Key ID** and **Secret
+   Access Key** (shown once) and your **Account ID** (top right of the R2 page).
+3. In Railway, add these variables to the backend service and redeploy:
+
+   | Variable | Value |
+   | --- | --- |
+   | `R2_ACCOUNT_ID` | your Cloudflare account id |
+   | `R2_ACCESS_KEY_ID` | the token's access key id |
+   | `R2_SECRET_ACCESS_KEY` | the token's secret |
+   | `R2_BUCKET` | the bucket name |
+
+4. The new tables come with the usual `alembic upgrade head` (section 3).
+
+Limits (set in `backend/app/routers/lesson_plans.py`): 5 documents per plan,
+15 MB each, and only the file types above; each file's first bytes are checked
+against its type. Deleting a plan or a document removes it from the bucket. For
+local development, set `FILE_STORAGE_DIR=./uploads` instead of the R2 variables.

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import Logo from '../components/Logo'
 import SubstitutionsTab from '../components/SubstitutionsTab'
+import MyLessonPlans from '../lessonPlans/MyLessonPlans'
+import ReviewLessonPlans from '../lessonPlans/ReviewLessonPlans'
 import { pickVersions } from '../lib/versions'
 import { compareNames } from '../sorting'
 import { EveryWeek, MySubstitutions, MyTimetable, Notice } from './StaffViews'
@@ -85,6 +87,8 @@ const TITLES = {
   'my-timetable': 'My timetable',
   teachers: "Teachers' timetables",
   classes: 'Class timetables',
+  'lesson-plans': 'Lesson plans',
+  'review-plans': 'Review lesson plans',
 }
 
 export default function StaffPortal({ user, onSignOut, onOpenAdmin }) {
@@ -229,6 +233,12 @@ export default function StaffPortal({ user, onSignOut, onOpenAdmin }) {
         return isAdmin
           ? <SubstitutionsTab schoolId={school.id} teachers={data.teachers} classGroups={data.classGroups} />
           : <Notice title="Admins only">Only a school's admins can make substitutions.</Notice>
+      case 'lesson-plans':
+        return <MyLessonPlans schoolId={school.id} teachers={data.teachers} me={me} />
+      case 'review-plans':
+        return isAdmin
+          ? <ReviewLessonPlans schoolId={school.id} />
+          : <Notice title="Admins only">Only a school's admins can review lesson plans.</Notice>
       case 'my-timetable':
         return <MyTimetable data={data} me={me} onOpenSettings={() => setPage('settings')} />
       case 'teachers':
@@ -289,6 +299,8 @@ function MenuPage({ user, me, isAdmin, onOpen }) {
     ['my-timetable', me ? `Your week, as ${me.name}` : 'Your own week', null],
     ['teachers', "Any teacher's week", null],
     ['classes', "Any section's week", null],
+    ['lesson-plans', 'Write or upload your plan for the day or week', null],
+    ...(isAdmin ? [['review-plans', "Read teachers' plans, approve or ask for changes", 'Admin']] : []),
   ]
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-3">

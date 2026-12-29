@@ -17,7 +17,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from app.core.config import check_production_secrets, settings
 from app.core.observability import init_sentry, log_llm_availability
 from app.core.rate_limit import general_limit, limiter, rate_limit_exceeded_handler
-from app.models import outreach as outreach_models, payment, problems as problem_models, school, user  # noqa: F401 - registers mappers before first request
+from app.models import lesson_plan as lesson_plan_models, outreach as outreach_models, payment, problems as problem_models, school, user  # noqa: F401 - registers mappers before first request
 from app.routers import (
     admin,
     auth,
@@ -28,6 +28,7 @@ from app.routers import (
     elective_blocks,
     grade_categories,
     invites,
+    lesson_plans,
     outreach,
     short_forms,
     payments,
@@ -126,6 +127,7 @@ app.include_router(timetables.router)
 app.include_router(solver.router)
 app.include_router(subject_freezes.router)
 app.include_router(substitutions.router)
+app.include_router(lesson_plans.router)
 app.include_router(grade_categories.router)
 app.include_router(setup_extraction.router)
 app.include_router(support.router)

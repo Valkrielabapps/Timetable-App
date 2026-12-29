@@ -596,6 +596,28 @@ export const api = {
   previewInvite: (token) => get(`/invites/${token}`),
   acceptInvite: (token, data) => post(`/invites/${token}/accept`, data),
 
+  // Lesson plans: written or uploaded by a teacher, approved by an admin
+  // (backend app/routers/lesson_plans.py). A teacher gets only their own.
+  listLessonPlans: (schoolId, { status, teacherId, mine } = {}) => {
+    const q = new URLSearchParams();
+    if (status) q.set("status", status);
+    if (teacherId) q.set("teacher_id", teacherId);
+    if (mine) q.set("mine", "true");
+    const qs = q.toString();
+    return get(`/schools/${schoolId}/lesson-plans${qs ? `?${qs}` : ""}`);
+  },
+  createLessonPlan: (schoolId, data) => post(`/schools/${schoolId}/lesson-plans`, data),
+  updateLessonPlan: (schoolId, planId, data) => patch(`/schools/${schoolId}/lesson-plans/${planId}`, data),
+  deleteLessonPlan: (schoolId, planId) => del(`/schools/${schoolId}/lesson-plans/${planId}`),
+  uploadLessonPlanFile: (schoolId, planId, file) =>
+    uploadFileOnly(`/schools/${schoolId}/lesson-plans/${planId}/files`, file),
+  deleteLessonPlanFile: (schoolId, planId, fileId) =>
+    del(`/schools/${schoolId}/lesson-plans/${planId}/files/${fileId}`),
+  downloadLessonPlanFile: (schoolId, planId, file) =>
+    downloadFile(`/schools/${schoolId}/lesson-plans/${planId}/files/${file.id}`, file.filename),
+  reviewLessonPlan: (schoolId, planId, decision, comment) =>
+    post(`/schools/${schoolId}/lesson-plans/${planId}/review`, { decision, comment: comment || null }),
+
   // Substitutions
   listSubstitutionLogs: (schoolId) => get(`/schools/${schoolId}/substitutions`),
   saveSubstitutionLog: (schoolId, data) => post(`/schools/${schoolId}/substitutions`, data),

@@ -105,12 +105,16 @@ object Routes {
     const val MY_TIMETABLE = "menu/my-timetable"
     const val TEACHERS = "menu/teachers"
     const val CLASSES = "menu/classes"
+    const val LESSON_PLANS = "menu/lesson-plans"
+    const val REVIEW_PLANS = "menu/review-plans"
 
     val titles = mapOf(
         MAKE_COVER to "Make substitutions",
         MY_TIMETABLE to "My timetable",
         TEACHERS to "Teachers' timetables",
         CLASSES to "Class timetables",
+        LESSON_PLANS to "Lesson plans",
+        REVIEW_PLANS to "Review lesson plans",
     )
 }
 
@@ -237,6 +241,10 @@ private fun Home(session: SessionViewModel, openTab: String?) {
                 }
                 composable(Routes.TEACHERS) { Page { WithData(session, data) { d -> TimetableScreen(d, mode = "teacher") } } }
                 composable(Routes.CLASSES) { Page { WithData(session, data) { d -> TimetableScreen(d, mode = "section") } } }
+                composable(Routes.LESSON_PLANS) {
+                    Page { WithData(session, data) { d -> LessonPlansScreen(session, d) { nav.goTab(Routes.SETTINGS) } } }
+                }
+                composable(Routes.REVIEW_PLANS) { Page { ReviewPlansScreen(session) } }
             }
         }
     }

@@ -42,3 +42,4 @@ pdfplumber==0.11.10
 # message. Approved 2026-12-03.
 xlrd==2.0.2
 cashfree-pg==6.0.1
+boto3>=1.34,<2
