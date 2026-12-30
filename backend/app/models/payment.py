@@ -44,6 +44,8 @@ class PaymentOrder(Base):
     # "software" or "done_for_you" (the first year with the team setting the
     # school up; app/services/plans.py).
     service = Column(String(20), nullable=True)
+    # Teachers this order pays for (Essential and Growth are priced per teacher).
+    teachers = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=_now, nullable=False)
     updated_at = Column(DateTime, default=_now, onupdate=_now, nullable=False)
     paid_at = Column(DateTime, nullable=True)

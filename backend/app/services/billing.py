@@ -34,6 +34,7 @@ def grant_plan(
     period_days: int,
     offer: PlanOffer | None = None,
     now: datetime | None = None,
+    teachers: int | None = None,
 ) -> tuple[datetime, datetime]:
     """Put `school` on `plan_id` for `period_days`. Returns (start, end).
 
@@ -60,6 +61,10 @@ def grant_plan(
         school.custom_plan_name = offer.name
         offer.status = "paid"
         offer.paid_at = _naive(now)
+    elif plan_id in ("essential", "growth"):
+        # What the school paid for; the plan allows exactly this many teachers.
+        school.custom_limits = {"max_teachers": teachers} if teachers else None
+        school.custom_plan_name = None
     elif plan_id != "business":
         school.custom_limits = None
         school.custom_plan_name = None

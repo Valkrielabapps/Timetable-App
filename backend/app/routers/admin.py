@@ -101,12 +101,13 @@ def list_schools(
             "free_trial_ends_at": ent.free_trial_ends_at,
             "free_days_left": ent.free_days_left,
             "sections": ent.usage["sections"],
+            "teachers": ent.usage["teachers"],
             "members": ent.usage["members"],
             "limits": ent.limits,
             "open_offer": offer_out(offers[s.id]) if s.id in offers else None,
             # Bought "done for you" in the last year: the team sets them up.
             "done_for_you": s.id in dfy,
-            "suggested_plan": (plans.plan_for_sections(ent.usage["sections"]) or plans.get_plan("business")).id,
+            "suggested_plan": (plans.plan_for_teachers(ent.usage["teachers"]) or plans.get_plan("business")).id,
         })
     return out
 
@@ -154,9 +155,11 @@ def cancel_offer(offer_id: int, db: Session = Depends(get_db), admin: User = Dep
 class MarkPaidIn(BaseModel):
     # A plan's year ("starter", "standard", "plus"; "pro" for schools still on
     # it), or "offer" to settle the school's open custom offer.
-    kind: str = Field(pattern="^(starter|standard|plus|pro|offer)$")
+    kind: str = Field(pattern="^(essential|growth|starter|standard|plus|pro|offer)$")
     service: str = Field(default="software", pattern="^(software|done_for_you)$")
     amount_inr: int = Field(ge=1, le=10_000_000)
+    # For Essential and Growth: the teachers the school paid for.
+    teachers: int | None = Field(default=None, ge=1, le=100_000)
     method: str = Field(default="bank_transfer", pattern="^(bank_transfer|other)$")
     reference: str | None = Field(default=None, max_length=100)
 
@@ -184,8 +187,10 @@ def mark_paid(
         plan_id, period_days = "business", offer.period_days
     else:
         plan_id, period_days = payload.kind, 365
+        if plan_id in plans.TEACHER_PLANS and not payload.teachers:
+            raise HTTPException(status_code=422, detail="Say how many teachers this covers.")
 
-    period = billing.grant_plan(db, school, plan_id, period_days, offer=offer)
+    period = billing.grant_plan(db, school, plan_id, period_days, offer=offer, teachers=payload.teachers)
     db.commit()
     service = billing.service_label(payload.service) if offer is None else ""
     invoice = billing.issue_invoice(

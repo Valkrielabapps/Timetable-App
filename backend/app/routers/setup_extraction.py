@@ -95,7 +95,11 @@ def commit_setup(
         }
         for t in payload.teachers
     ]
-    teacher_result = import_teachers(db, school_id, teacher_rows)
+    school = db.get(School, school_id)
+    teacher_result = import_teachers(
+        db, school_id, teacher_rows,
+        max_new=plans.teachers_remaining(db, school), limit_message=plans.teachers_limit_message(school),
+    )
 
     class_group_rows = [
         {"name": g.name, "grade": g.grade or "", "student_count": ""} for g in payload.class_groups

@@ -21,7 +21,7 @@ import AdminTab from './AdminTab'
 
 const SCHOOL = {
   id: 3, name: 'Sunrise School', owner_email: 'head@sunrise.in', plan: 'free', plan_name: 'Free', paid_plan: null,
-  status: 'free', free_days_left: 9, plan_valid_until: null, sections: 4, members: 1,
+  status: 'free', free_days_left: 9, plan_valid_until: null, sections: 4, teachers: 30, members: 1,
   limits: { max_sections: 5, max_members: 1 }, open_offer: null,
 }
 
@@ -51,10 +51,10 @@ describe('AdminTab', () => {
     render(<AdminTab />)
     fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
     fireEvent.change(screen.getByLabelText('Reference (UTR / cheque no.)'), { target: { value: 'UTR9' } })
-    fireEvent.change(screen.getByLabelText('Service'), { target: { value: 'done_for_you' } })
+    fireEvent.change(screen.getByLabelText('Teachers covered'), { target: { value: '60' } })
     fireEvent.click(screen.getByRole('button', { name: 'Mark as paid' }))
     await waitFor(() => expect(api.admin.markPaid).toHaveBeenCalledWith(3, {
-      kind: 'starter', service: 'done_for_you', amount_inr: 17999, reference: 'UTR9',
+      kind: 'essential', teachers: 60, amount_inr: 9200, reference: 'UTR9',
     }))
   })
 })

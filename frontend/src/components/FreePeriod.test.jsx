@@ -6,16 +6,16 @@ import FreeCountdown from './FreeCountdown'
 import LockedScreen from './LockedScreen'
 
 describe('PlanPicker', () => {
-  it('shows the four plans by size, and reports trial, buy and contact choices', () => {
+  it('shows the three tiers, and reports trial, buy and contact choices', () => {
     const onChoose = vi.fn()
     render(<PlanPicker onChoose={onChoose} onBack={() => {}} onSignIn={() => {}} />)
-    expect(screen.getByText('₹9,999')).toBeInTheDocument()
-    expect(screen.getByText('Done for you: ₹26,999 first year')).toBeInTheDocument()
-    expect(screen.getByText('From ₹19,999')).toBeInTheDocument()
+    expect(screen.getByText('₹160')).toBeInTheDocument()
+    expect(screen.getByText('₹120')).toBeInTheDocument()
+    expect(screen.getByText('Let’s talk')).toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: 'Start free trial' })[1])
-    fireEvent.click(screen.getAllByRole('button', { name: 'Buy now instead' })[2])
-    fireEvent.click(screen.getByRole('button', { name: 'Get in touch' }))
-    expect(onChoose.mock.calls).toEqual([['standard'], ['plus', { buy: true }], ['business']])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Buy now instead' })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Contact us' }))
+    expect(onChoose.mock.calls).toEqual([['growth'], ['essential', { buy: true }], ['business']])
   })
 })
 

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import Logo from './Logo'
 
-import { EVERY_PLAN, LARGE, PLANS as PRICED, detectCurrency, largeBase, largePerSection, planPrice } from '../lib/plans'
+import { CUSTOM, EVERY_PLAN, PLANS as PRICED, TEACHER_PRICING, detectCurrency, inr, teacherPrice, teacherRates, usd } from '../lib/plans'
 
 /**
  * The first step after "Get started": see the plans, then create an account.
@@ -10,32 +10,46 @@ import { EVERY_PLAN, LARGE, PLANS as PRICED, detectCurrency, largeBase, largePer
  *
  * Every school starts with the 14-day free trial (everything unlocked), so
  * "Start free trial" just signs up. "Buy now" signs up too and then opens
- * Settings > Plan & billing to pay (the payment needs a school). Large /
- * Group goes to the Contact page. Prices come from src/lib/plans.js.
+ * Settings > Plan & billing to pay (the payment needs a school). Custom
+ * goes to the Contact page. Prices come from src/lib/plans.js.
  */
 // Rupees in India, US dollars elsewhere (see detectCurrency).
 function plansFor(currency) {
+  const rates = teacherRates(currency)
+  const money = currency === 'USD' ? usd : inr
+  const { band1, bandMax } = TEACHER_PRICING
   return [
-    ...PRICED.map((p) => ({
-      id: p.id,
-      name: p.name,
-      price: planPrice(p, currency),
-      period: '/year',
-      blurb: p.sections,
-      doneForYou: `Done for you: ${planPrice(p, currency, 'done_for_you')} first year`,
+    {
+      id: PRICED[0].id,
+      name: PRICED[0].name,
+      price: rates.first,
+      period: 'per teacher / year',
+      blurb: PRICED[0].teachers,
+      doneForYou: `At least ${rates.minimum} a year`,
       features: EVERY_PLAN,
       cta: 'Start free trial',
-      highlighted: p.id === 'standard',
-    })),
+      highlighted: false,
+    },
     {
-      id: 'business',
-      name: LARGE.name,
-      price: `From ${largeBase(currency)}`,
-      period: '/year',
-      blurb: LARGE.sections,
-      doneForYou: `+ ${largePerSection(currency)} a year per section above ${LARGE.from}. Done for you: quoted`,
-      features: [...EVERY_PLAN, 'Several schools in one account'],
-      cta: 'Get in touch',
+      id: PRICED[1].id,
+      name: PRICED[1].name,
+      price: rates.after,
+      period: 'per teacher / year',
+      blurb: PRICED[1].teachers,
+      doneForYou: `For teachers ${band1 + 1} to ${bandMax}; the first ${band1} stay at ${rates.first}. ${bandMax} teachers is ${money(teacherPrice(bandMax, currency))} a year`,
+      features: EVERY_PLAN,
+      cta: 'Start free trial',
+      highlighted: true,
+    },
+    {
+      id: CUSTOM.id,
+      name: CUSTOM.name,
+      price: 'Let’s talk',
+      period: '',
+      blurb: CUSTOM.teachers,
+      doneForYou: 'Priced for your school or group',
+      features: [...EVERY_PLAN, 'Several schools in one account', 'Setup done for you, quoted'],
+      cta: 'Contact us',
     },
   ]
 }
@@ -62,7 +76,7 @@ function PlanCard({ plan, onChoose, delay }) {
       <div className="flex items-center gap-2.5">
         <p className="text-lg font-semibold text-neutral-900">{plan.name}</p>
         {plan.highlighted && (
-          <span className="rounded-full bg-neutral-900 px-2.5 py-0.5 text-[11px] font-medium text-white">Mid-size schools</span>
+          <span className="rounded-full bg-neutral-900 px-2.5 py-0.5 text-[11px] font-medium text-white">Most schools</span>
         )}
       </div>
       <p className="mt-1 text-sm text-neutral-600">{plan.blurb}</p>
@@ -127,11 +141,11 @@ export default function PlanPicker({ onChoose, onBack, onSignIn }) {
           </h1>
           <p className="mt-4 max-w-xl text-neutral-600">
             Every plan starts with 14 days free, everything unlocked, no card needed. Plans are priced by the number
-            of sections in your school; choose one whenever you&rsquo;re ready.
+            of teachers in your school; choose one whenever you&rsquo;re ready.
           </p>
         </motion.div>
 
-        <div className="mt-10 grid gap-6 md:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-10 grid gap-6 md:grid-cols-3">
           {PLANS.map((plan, i) => (
             <PlanCard key={plan.id} plan={plan} onChoose={onChoose} delay={i * 0.08} />
           ))}

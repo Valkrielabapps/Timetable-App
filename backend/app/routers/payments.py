@@ -64,15 +64,18 @@ _STATUS_MAP = {
 }
 
 
-def _price_rupees(plan: str, service: str = "software") -> int:
-    p = plans.get_plan(plan)
-    if p.id != plan or not p.sold_online or not p.price_inr:
-        raise HTTPException(status_code=422, detail="That plan can't be bought online.")
+def _price_rupees(teachers: int, service: str = "software") -> int:
+    """A year's price for this many teachers: ₹160 each for the first 50,
+    ₹120 after, at least ₹5,000. Above 150 teachers is a custom quote, and
+    so is setting the school up for them."""
     if service == "done_for_you":
-        if not p.done_for_you_inr:
-            raise HTTPException(status_code=422, detail="Done for you isn't available online for that plan.")
-        return p.done_for_you_inr
-    return p.price_inr
+        raise HTTPException(status_code=422, detail="Setting the school up for you is quoted. Contact support@rivelletimetables.com.")
+    if teachers < 1 or plans.plan_for_teachers(teachers) is None:
+        raise HTTPException(status_code=422, detail=(
+            f"Online checkout covers 1 to {plans.TEACHER_BAND_MAX} teachers. "
+            "For more, contact support@rivelletimetables.com about the Custom plan."
+        ))
+    return plans.teacher_price(teachers)
 
 
 def _require_configured():
@@ -94,7 +97,9 @@ def _naive_utc(dt: datetime) -> datetime:
 
 class CreateOrderIn(BaseModel):
     school_id: int
-    plan: str = "standard"
+    plan: str = "essential"
+    # How many teachers to cover; decides the plan and the price.
+    teachers: int | None = Field(default=None, ge=1, le=100_000)
     # "software", or "done_for_you": the first year with the team setting the
     # school up.
     service: str = "software"
@@ -188,6 +193,7 @@ def _apply_cashfree_status(db: Session, order: PaymentOrder, fetched: cashfree.F
             offer = db.get(PlanOffer, order.offer_id) if order.offer_id else None
             period = billing.grant_plan(
                 db, school, order.plan, order.period_days or PLAN_DAYS.get(order.plan, 365), offer=offer, now=now,
+                teachers=order.teachers,
             )
             db.commit()
             billing.issue_invoice(
@@ -245,19 +251,21 @@ def create_order(
         price, plan_id, period_days = offer.price_inr, "business", offer.period_days
         note = f"{offer.name}, {period_days} days"
     else:
-        price, plan_id, period_days = _price_rupees(payload.plan, payload.service), payload.plan, PLAN_DAYS[payload.plan]
-        # A plan smaller than the school would lock it out of its own sections.
-        from app.models.school import ClassGroup
+        teachers = payload.teachers
+        if teachers is None:
+            raise HTTPException(status_code=422, detail="Say how many teachers to cover.")
+        price = _price_rupees(teachers, payload.service)
+        chosen = plans.plan_for_teachers(teachers)
+        plan_id, period_days = chosen.id, PLAN_DAYS[chosen.id]
+        # Covering fewer teachers than the school already has would lock it out.
+        from app.models.school import Teacher
 
-        chosen = plans.get_plan(plan_id)
-        used = db.query(ClassGroup).filter(ClassGroup.school_id == payload.school_id).count()
-        if chosen.max_sections is not None and used > chosen.max_sections:
-            fits = plans.plan_for_sections(used)
+        used = db.query(Teacher).filter(Teacher.school_id == payload.school_id).count()
+        if teachers < used:
             raise HTTPException(status_code=400, detail=(
-                f"Your school has {used} sections; {chosen.name} covers up to {chosen.max_sections}. "
-                + (f"Choose {fits.name} instead." if fits else "Contact support@rivelletimetables.com about the Large / Group plan.")
+                f"Your school already has {used} teachers. Choose {used} or more."
             ))
-        note = f"Rivelle {chosen.name}, 1 year" + (" (done for you)" if payload.service == "done_for_you" else "")
+        note = f"Rivelle {chosen.name}, {teachers} teachers, 1 year"
 
     # Alphanumeric plus '_'; Cashfree allows 3-45 characters. Random part so
     # the id in the return URL can't be guessed to probe other orders.
@@ -273,6 +281,7 @@ def create_order(
         offer_id=offer.id if offer else None,
         period_days=period_days,
         service=None if offer else payload.service,
+        teachers=None if offer else teachers,
     )
     db.add(order)
     db.commit()

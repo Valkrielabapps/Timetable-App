@@ -30,28 +30,54 @@ def _add_section(client, h, school_id, name):
     return client.post("/api/class-groups", json={"school_id": school_id, "name": name, "grade": "8"}, headers=h)
 
 
-def test_catalogue_is_public_and_uses_sections(client):
+def test_catalogue_is_public_and_priced_per_teacher(client):
     r = client.get("/api/plans")
     assert r.status_code == 200
     by_id = {p["id"]: p for p in r.json()["plans"]}
     # The 14-day trial has everything unlocked.
     assert by_id["free"]["max_sections"] is None and by_id["free"]["listed"] is False
-    assert (by_id["starter"]["max_sections"], by_id["starter"]["price_inr"], by_id["starter"]["done_for_you_inr"]) == (30, 9999, 17999)
-    assert (by_id["standard"]["max_sections"], by_id["standard"]["price_inr"], by_id["standard"]["done_for_you_inr"]) == (50, 14999, 26999)
-    assert (by_id["plus"]["max_sections"], by_id["plus"]["price_inr"], by_id["plus"]["done_for_you_inr"]) == (80, 19999, 34999)
-    assert by_id["business"]["name"] == "Large / Group" and by_id["business"]["sold_online"] is False
-    assert by_id["pro"]["listed"] is False and by_id["pro"]["sold_online"] is False  # kept for earlier buyers
-    for pid in ("starter", "standard", "plus"):
-        assert by_id[pid]["max_members"] is None and by_id[pid]["ai_actions_per_month"] is None
+    assert (by_id["essential"]["max_teachers"], by_id["essential"]["price_inr"]) == (50, 8000)
+    assert (by_id["growth"]["max_teachers"], by_id["growth"]["price_inr"]) == (150, 20000)
+    assert by_id["essential"]["sold_online"] and by_id["growth"]["sold_online"]
+    assert by_id["business"]["name"] == "Custom" and by_id["business"]["sold_online"] is False
+    # Earlier plans are kept for the schools that bought them, but not sold.
+    for pid in ("starter", "standard", "plus", "pro"):
+        assert by_id[pid]["listed"] is False and by_id[pid]["sold_online"] is False
+    assert by_id["starter"]["max_sections"] == 30 and by_id["plus"]["max_sections"] == 80
+    pricing = r.json()["teacher_pricing"]
+    assert (pricing["rate_1"], pricing["rate_2"], pricing["band_1"], pricing["band_max"], pricing["minimum"]) == (160, 120, 50, 150, 5000)
     assert r.json()["grace_days"] == 15
 
 
-def test_large_price_and_the_plan_a_school_fits():
-    assert plans.large_price(80) == 19999 and plans.large_price(100) == 24999
-    assert plans.plan_for_sections(30).id == "starter"
-    assert plans.plan_for_sections(31).id == "standard"
-    assert plans.plan_for_sections(80).id == "plus"
-    assert plans.plan_for_sections(81) is None
+@pytest.mark.parametrize("teachers,price", [
+    (1, 5000), (30, 5000), (32, 5120), (50, 8000), (51, 8120), (80, 11600), (100, 14000), (120, 16400), (150, 20000),
+])
+def test_teacher_price_is_two_bands_with_a_minimum(teachers, price):
+    assert plans.teacher_price(teachers) == price
+
+
+def test_the_plan_a_school_fits_by_teachers():
+    assert plans.plan_for_teachers(1).id == "essential"
+    assert plans.plan_for_teachers(50).id == "essential"
+    assert plans.plan_for_teachers(51).id == "growth"
+    assert plans.plan_for_teachers(150).id == "growth"
+    assert plans.plan_for_teachers(151) is None
+
+
+def test_a_paid_school_cannot_add_more_teachers_than_it_paid_for(client, limits_on):
+    _, h = signup(client)
+    school = create_school(client, h)
+    _set_plan(school["id"], "essential", datetime.utcnow() + timedelta(days=100))
+    db = SessionLocal()
+    try:
+        db.get(School, school["id"]).custom_limits = {"max_teachers": 2}
+        db.commit()
+    finally:
+        db.close()
+    for n in ("A", "B"):
+        assert client.post("/api/teachers", json={"school_id": school["id"], "name": n}, headers=h).status_code == 201
+    r = client.post("/api/teachers", json={"school_id": school["id"], "name": "C"}, headers=h)
+    assert r.status_code == 402 and "covers 2 teachers" in r.json()["detail"]
 
 
 @pytest.mark.parametrize("offset_days,status,plan", [
@@ -70,7 +96,7 @@ def test_business_without_end_date_never_expires():
     assert (effective.id, status) == ("business", "active")
 
 
-def test_starter_stops_at_thirty_sections_and_names_the_next_plan(client, limits_on):
+def test_an_earlier_starter_stops_at_thirty_sections_and_points_to_the_new_plans(client, limits_on):
     _, h = signup(client)
     school = create_school(client, h)
     _set_plan(school["id"], "starter", datetime.utcnow() + timedelta(days=100))
@@ -78,7 +104,7 @@ def test_starter_stops_at_thirty_sections_and_names_the_next_plan(client, limits
         assert _add_section(client, h, school["id"], f"S{i}").status_code == 201
     r = _add_section(client, h, school["id"], "S30")
     assert r.status_code == 402
-    assert "30 sections" in r.json()["detail"] and "Standard (₹14,999 a year" in r.json()["detail"]
+    assert "30 sections" in r.json()["detail"] and "Essential or Growth" in r.json()["detail"]
 
 
 def test_the_trial_has_no_section_limit(client, limits_on):
@@ -175,13 +201,14 @@ def test_ai_is_unlimited_on_the_trial_and_every_plan(limits_on, monkeypatch):
         db.close()
 
 
-def test_payment_price_comes_from_the_catalogue():
+def test_payment_price_comes_from_the_teacher_count():
     from app.routers.payments import _price_rupees
-    assert _price_rupees("starter") == 9999 and _price_rupees("starter", "done_for_you") == 17999
-    assert _price_rupees("plus", "done_for_you") == 34999
-    for gone in ("pro", "business", "free"):
+    assert _price_rupees(30) == 5000 and _price_rupees(60) == 9200 and _price_rupees(150) == 20000
+    for bad in (0, 151):
         with pytest.raises(Exception):
-            _price_rupees(gone)
+            _price_rupees(bad)
+    with pytest.raises(Exception):
+        _price_rupees(40, "done_for_you")
 
 
 def _set_trial_end(school_id, when):

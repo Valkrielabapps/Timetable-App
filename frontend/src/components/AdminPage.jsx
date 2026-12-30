@@ -154,7 +154,7 @@ function Dashboard() {
         <Stat
           label="Paying"
           value={stats ? Object.values(stats.paying).reduce((a, b) => a + b, 0) : null}
-          hint={stats ? `${stats.paying.starter ?? 0} Starter · ${stats.paying.standard ?? 0} Standard · ${stats.paying.plus ?? 0} Plus · ${stats.paying.business ?? 0} Large${stats.paying.pro ? ` · ${stats.paying.pro} Pro` : ''}` : ''}
+          hint={stats ? `${stats.paying.essential ?? 0} Essential · ${stats.paying.growth ?? 0} Growth · ${stats.paying.business ?? 0} Custom${['starter', 'standard', 'plus', 'pro'].some((k) => stats.paying[k]) ? ` · ${(stats.paying.starter ?? 0) + (stats.paying.standard ?? 0) + (stats.paying.plus ?? 0) + (stats.paying.pro ?? 0)} on earlier plans` : ''}` : ''}
         />
         <Stat
           label="On free period"

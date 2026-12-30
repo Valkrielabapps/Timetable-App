@@ -3,7 +3,7 @@ import { api } from '../api'
 import { formatDate } from './BillingSection'
 import { confirmDialog } from './confirmDialog'
 import { DeleteBox, SchoolData } from './AdminData'
-import { PLANS } from '../lib/plans'
+import { PLANS, planForTeachers, teacherPrice } from '../lib/plans'
 
 const STATUS_STYLE = {
   free: 'bg-slate-100 text-slate-700',
@@ -208,16 +208,16 @@ function SchoolActions({ school, onChanged }) {
   const [msg, setMsg] = useState(null)
   const [err, setErr] = useState(null)
   const [offer, setOffer] = useState({ name: `${school.name} plan`, price_inr: '', period_days: 365, max_sections: '', max_members: '', note: '' })
-  const suggested = PLANS.find((p) => p.id === school.suggested_plan) ?? PLANS[0]
-  const priceFor = (kind, service) => {
+  const teacherCount = Math.max(1, school.teachers ?? 1)
+  const suggested = PLANS.find((p) => p.id === school.suggested_plan) ?? planForTeachers(teacherCount)
+  const priceFor = (kind, teachers) => {
     if (kind === 'offer') return school.open_offer?.price_inr ?? ''
-    const p = PLANS.find((x) => x.id === kind)
-    return p ? (service === 'done_for_you' ? p.doneForYou : p.price) : ''
+    return PLANS.some((x) => x.id === kind) ? teacherPrice(teachers) : ''
   }
   const [paid, setPaid] = useState({
-    kind: school.open_offer ? 'offer' : suggested.id,
-    service: 'software',
-    amount_inr: school.open_offer?.price_inr ?? suggested.price,
+    kind: school.open_offer ? 'offer' : PLANS.some((p) => p.id === suggested.id) ? suggested.id : PLANS[0].id,
+    teachers: teacherCount,
+    amount_inr: school.open_offer?.price_inr ?? teacherPrice(teacherCount),
     reference: '',
   })
   const [days, setDays] = useState(7)
@@ -294,7 +294,7 @@ function SchoolActions({ school, onChanged }) {
           e.preventDefault()
           run('paid', () => api.admin.markPaid(school.id, {
             kind: paid.kind,
-            service: paid.service,
+            ...(PLANS.some((p) => p.id === paid.kind) ? { teachers: Number(paid.teachers) } : {}),
             amount_inr: Number(paid.amount_inr),
             reference: paid.reference.trim() || null,
           }), 'Payment recorded, plan applied and invoice issued.')
@@ -305,28 +305,24 @@ function SchoolActions({ school, onChanged }) {
           For
           <select
             value={paid.kind}
-            onChange={(e) => setPaid({ ...paid, kind: e.target.value, amount_inr: priceFor(e.target.value, paid.service) })}
+            onChange={(e) => setPaid({ ...paid, kind: e.target.value, amount_inr: priceFor(e.target.value, paid.teachers) })}
             className="rounded-md border border-slate-300 px-2 py-2 text-sm text-slate-900"
           >
             {PLANS.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}, 1 year ({p.sections.toLowerCase()})</option>
+              <option key={p.id} value={p.id}>{p.name}, 1 year ({p.teachers.toLowerCase()})</option>
             ))}
             {school.paid_plan === 'pro' && <option value="pro">Pro (earlier plan), 1 year</option>}
             {school.open_offer && <option value="offer">The open offer ({school.open_offer.name})</option>}
           </select>
         </label>
-        {paid.kind !== 'offer' && paid.kind !== 'pro' && (
-          <label className="flex flex-col gap-1 text-xs text-slate-500">
-            Service
-            <select
-              value={paid.service}
-              onChange={(e) => setPaid({ ...paid, service: e.target.value, amount_inr: priceFor(paid.kind, e.target.value) })}
-              className="rounded-md border border-slate-300 px-2 py-2 text-sm text-slate-900"
-            >
-              <option value="software">Software</option>
-              <option value="done_for_you">Done for you (first year, setup included)</option>
-            </select>
-          </label>
+        {PLANS.some((p) => p.id === paid.kind) && (
+          <Field
+            label="Teachers covered"
+            type="number"
+            value={paid.teachers}
+            onChange={(v) => setPaid({ ...paid, teachers: v, amount_inr: priceFor(paid.kind, Number(v)) })}
+            required
+          />
         )}
         <Field label="Amount received (₹)" type="number" value={paid.amount_inr} onChange={(v) => setPaid({ ...paid, amount_inr: v })} required />
         <Field label="Reference (UTR / cheque no.)" value={paid.reference} onChange={(v) => setPaid({ ...paid, reference: v })} />

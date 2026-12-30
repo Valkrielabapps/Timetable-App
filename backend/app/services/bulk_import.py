@@ -206,7 +206,10 @@ def _resolve_grades(raw: str, grades: list[str]) -> tuple[list[str], list[str]]:
     return resolved, unresolved
 
 
-def import_teachers(db: Session, school_id: int, rows: list[dict]) -> BulkImportResult:
+def import_teachers(
+    db: Session, school_id: int, rows: list[dict],
+    max_new: int | None = None, limit_message: str | None = None,
+) -> BulkImportResult:
     """
     Expected columns: name (required), email (optional),
     max_periods_per_week (optional int), qualified_subjects (optional - 
@@ -228,6 +231,7 @@ def import_teachers(db: Session, school_id: int, rows: list[dict]) -> BulkImport
     a grade is done on the Teachers page.
     """
     result = BulkImportResult()
+    skipped_for_plan = 0
     existing = {t.name.lower(): t for t in db.query(Teacher).filter(Teacher.school_id == school_id).all()}
     subjects_by_name = {s.name.lower(): s for s in db.query(Subject).filter(Subject.school_id == school_id).all()}
     # Natural order - "Grade 6" before "Grade 11" - so ranges and the grades
@@ -310,6 +314,8 @@ def import_teachers(db: Session, school_id: int, rows: list[dict]) -> BulkImport
                 order = {g: n for n, g in enumerate(school_grades)}
                 match.qualified_grades = sorted(merged, key=lambda g: (order.get(g, len(order)), g))
             result.updated += 1
+        elif max_new is not None and result.created >= max_new:
+            skipped_for_plan += 1
         else:
             teacher = Teacher(
                 school_id=school_id,
@@ -323,6 +329,11 @@ def import_teachers(db: Session, school_id: int, rows: list[dict]) -> BulkImport
             existing[name.lower()] = teacher
             result.created += 1
 
+    if skipped_for_plan:
+        result.errors.append(
+            f"{skipped_for_plan} teacher{'s' if skipped_for_plan != 1 else ''} not added. "
+            + (limit_message or "Your plan's teacher limit has been reached.")
+        )
     db.commit()
     return result
 

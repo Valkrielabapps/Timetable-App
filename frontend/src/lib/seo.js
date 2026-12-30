@@ -24,7 +24,7 @@ export const PAGE_META = {
   pricing: {
     title: 'Pricing | Rivelle School Timetable Software',
     description:
-      'Rivelle pricing by school size: Starter ₹9,999 a year (up to 30 sections), Standard ₹14,999 (31 to 50), Plus ₹19,999 (51 to 80) and Large for bigger schools and groups. Done for you setup available. 14-day free trial.',
+      'Rivelle pricing by number of teachers: ₹160 per teacher a year for the first 50, ₹120 for teachers 51 to 150 (minimum ₹5,000), and a custom plan for bigger schools and groups. 14-day free trial.',
   },
   customers: {
     title: 'Customers | Schools Using Rivelle',

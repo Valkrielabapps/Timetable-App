@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import { PLANS, detectCurrency, invoiceMailto, planPrice } from './plans'
+import { PLANS, detectCurrency, invoiceMailto, planForTeachers, teacherPrice, teacherRates } from './plans'
 import PricingPage from '../components/PricingPage'
 
 function inZone(tz) {
@@ -35,24 +35,32 @@ describe('currency by country', () => {
     expect(detectCurrency()).toBe('USD')
   })
 
-  it('prices each plan in both', () => {
-    expect(planPrice(PLANS[0], 'INR')).toBe('₹9,999')
-    expect(planPrice(PLANS[0], 'USD')).toBe('$149')
-    expect(planPrice(PLANS[1], 'USD', 'done_for_you')).toBe('$399')
-    expect(planPrice(PLANS[2], 'USD')).toBe('$299')
+  it('prices teachers in two bands with a minimum, in both currencies', () => {
+    expect([1, 30, 32, 50, 51, 80, 100, 120, 150].map((n) => teacherPrice(n))).toEqual(
+      [5000, 5000, 5120, 8000, 8120, 11600, 14000, 16400, 20000],
+    )
+    expect(teacherPrice(50, 'USD')).toBe(150)
+    expect(teacherPrice(80, 'USD')).toBe(210)
+    expect(teacherPrice(10, 'USD')).toBe(75)
+    expect(teacherRates('INR')).toEqual({ first: '₹160', after: '₹120', minimum: '₹5,000' })
+  })
+
+  it('picks the plan by teachers: Essential, Growth, then Custom', () => {
+    expect([1, 50, 51, 150, 151].map((n) => planForTeachers(n).name)).toEqual(['Essential', 'Essential', 'Growth', 'Growth', 'Custom'])
+    expect(PLANS).toHaveLength(2)
   })
 
   it('builds an invoice email', () => {
-    const m = invoiceMailto('Standard', 'software', '$229', 40)
+    const m = invoiceMailto('Growth', '$210', 80)
     expect(m.startsWith('mailto:support@rivelletimetables.com?subject=')).toBe(true)
-    expect(decodeURIComponent(m)).toContain('Number of sections: 40')
+    expect(decodeURIComponent(m)).toContain('Number of teachers: 80')
   })
 
   it('shows dollar prices on the pricing page outside India', () => {
     inZone('Europe/London')
     render(<PricingPage onBack={() => {}} onGetStarted={() => {}} />)
-    expect(screen.getByText('$149')).toBeInTheDocument()
-    expect(screen.queryByText('₹9,999')).not.toBeInTheDocument()
+    expect(screen.getAllByText('$3').length).toBeGreaterThan(0)
+    expect(screen.queryByText('₹160')).not.toBeInTheDocument()
     expect(screen.getByText(/outside India, in US dollars/)).toBeInTheDocument()
   })
 })

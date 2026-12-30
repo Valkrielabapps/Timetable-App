@@ -27,6 +27,11 @@ def list_plans():
     return {
         "grace_days": plans.GRACE_DAYS,
         "plans": [asdict(p) for p in plans.catalogue().values()],
+        "teacher_pricing": {
+            "rate_1": plans.TEACHER_RATE_1_INR, "rate_2": plans.TEACHER_RATE_2_INR,
+            "band_1": plans.TEACHER_BAND_1, "band_max": plans.TEACHER_BAND_MAX,
+            "minimum": plans.MIN_PRICE_INR,
+        },
     }
 
 
@@ -42,7 +47,7 @@ def school_entitlements(
         raise HTTPException(status_code=404, detail="School not found")
     ent = plans.entitlements(db, school)
     pro = plans.get_plan("pro")
-    fits = plans.plan_for_sections(ent.usage["sections"])
+    fits = plans.plan_for_teachers(max(ent.usage["teachers"], 1))
     offer = (
         db.query(PlanOffer)
         .filter(PlanOffer.school_id == school_id, PlanOffer.status == "open")

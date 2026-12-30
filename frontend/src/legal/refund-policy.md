@@ -8,14 +8,13 @@ This policy applies to payments made for Rivelle, provided by Arpith David Ratna
 
 Every new school starts with a 14-day free trial, which never involves a payment. After that, Rivelle is paid for by plan, per year, in advance, through Cashfree Payments:
 
-| Plan | Sections | Software, per year | Done for you, first year |
-|---|---|---|---|
-| Starter | up to 30 | ₹9,999 | ₹17,999 |
-| Standard | 31 to 50 | ₹14,999 | ₹26,999 |
-| Plus | 51 to 80 | ₹19,999 | ₹34,999 |
-| Large / Group | more than 80 | ₹19,999 + ₹250 per section above 80 | quoted |
+| Plan | Teachers | Software, per year |
+|---|---|---|
+| Essential | up to 50 | ₹160 per teacher |
+| Growth | 51 to 150 | ₹160 per teacher for the first 50, then ₹120 per teacher |
+| Custom | more than 150, or several schools | quoted |
 
-"Done for you" is the plan's first year plus our team setting the school up (entering its staff, subjects and class plans and making its first timetable); after the first year it renews at the software price. Large / Group plans are priced and invoiced individually. All prices are in Indian Rupees (INR).
+The minimum is ₹5,000 a year, so 30 teachers is ₹5,000, 80 teachers is ₹11,600 and 150 teachers is ₹20,000. Our team can also set the school up for you (entering its staff, subjects and class plans and making its first timetable); that is quoted separately. Custom plans are priced and invoiced individually. All prices are in Indian Rupees (INR).
 
 ## 2. Cancelling
 
@@ -27,8 +26,8 @@ If you cancel during a paid year, we refund the unused part of the software:
 
 - **Refund = software price ÷ 12 × number of full months remaining** after the date we receive your cancellation email.
 - Partial months are not refunded.
-- Example: you pay ₹14,999 for Standard on 1 June and cancel on 15 September. Eight full months remain (October to May), so the refund is ₹14,999 ÷ 12 × 8 = ₹9,999.33.
-- **Done for you:** the setup part (the difference between the Done for you price and the software price, for example ₹12,000 on Standard) is refunded in full if you cancel before we have started setting the school up, and is not refunded once we have started. The software part is refunded pro rata as above.
+- Example: you pay ₹11,600 for 80 teachers on the Growth plan on 1 June and cancel on 15 September. Eight full months remain (October to May), so the refund is ₹11,600 ÷ 12 × 8 = ₹7,733.33.
+- **Setup done for you:** where we have agreed to set the school up for a quoted fee, that fee is refunded in full if you cancel before we have started setting the school up, and is not refunded once we have started. The software part is refunded pro rata as above.
 - When the refund is issued, the school's plan ends. Your timetables and data stay in your account.
 
 ## 4. Payments that went wrong

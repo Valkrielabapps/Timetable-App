@@ -71,7 +71,7 @@ export const FAQ_GROUPS = [
       },
       {
         q: 'How much does it cost?',
-        a: 'Plans are priced by the number of sections, per year: Starter ₹9,999 (up to 30), Standard ₹14,999 (31 to 50), Plus ₹19,999 (51 to 80). Over 80 sections or several schools: ₹19,999 plus ₹250 for each section above 80. Every plan has every feature, unlimited people and AI, and clean exports. Done for you, where we set everything up, is ₹17,999, ₹26,999 or ₹34,999 for the first year.',
+        a: 'Plans are priced by the number of teachers, per year: ₹160 per teacher for the first 50 (Essential) and ₹120 for teachers 51 to 150 (Growth), at least ₹5,000 a year. So 30 teachers is ₹5,000, 80 is ₹11,600 and 150 is ₹20,000. More than 150 teachers or several schools is the Custom plan. Every plan has every feature, unlimited people and AI, and clean exports. If you want us to set everything up, we quote that for your school.',
       },
       {
         q: 'How do I pay, and do I get an invoice?',
@@ -248,7 +248,7 @@ export default function SupportPage({ onBack, onGetStarted }) {
                   </a>
                 }
               >
-                More than 80 sections, or several schools in a group? Write to us for the Large / Group plan.
+                More than 150 teachers, or several schools in a group? Write to us for the Custom plan.
               </ContactCard>
             </div>
           </Row>

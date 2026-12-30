@@ -3,25 +3,17 @@ import { AnimatePresence, motion } from 'framer-motion'
 import SiteNav from './SiteNav'
 import SiteFooter from './SiteFooter'
 import {
-  DONE_FOR_YOU, EVERY_PLAN, INVOICE_EMAIL, LARGE, PLANS, detectCurrency, largeBase, largePerSection, planPrice, saveCurrency,
+  CUSTOM, EVERY_PLAN, EXAMPLE_TEACHERS, INVOICE_EMAIL, PLANS, SETUP_FOR_YOU, TEACHER_PRICING, detectCurrency, inr, planForTeachers,
+  saveCurrency, teacherPrice, teacherRates, usd,
 } from '../lib/plans'
 
 /**
  * Standalone pricing page - reached via `?page=pricing` (see App.jsx,
  * same no-router pattern as AboutPage/SupportPage).
  *
- * Dark theme (bg-white, white text) matching About/Support/Customers/Why
- * Rivelle, by explicit request. Four plans priced by the number of
- * sections (Starter / Standard / Plus / Large), each with a software price
- * and a "done for you" price; the numbers live in src/lib/plans.js.
- *
- * Still left out, same reasoning as before:
- *   - The top logo strip / "70,000+ companies" trust line - no comparable
- *     customer count exists (see the Hero trust bar on the homepage).
- *   - The Monthly/Annual billing toggle - annual pricing hasn't been
- *     decided.
- *   - The "View Github / self-hosted" half of the closing banner - no
- *     public repo or self-hosted offering exists.
+ * Three tiers priced per teacher: Essential (the first 50 teachers),
+ * Growth (teachers 51 to 150 at the lower rate) and Custom (contact us).
+ * The numbers live in src/lib/plans.js.
  *
  * Currency: rupees for visitors in India, US dollars elsewhere (detected
  * from the browser's time zone, see detectCurrency in src/lib/plans.js);
@@ -31,28 +23,38 @@ import {
  */
 
 function pricingTiers(currency) {
+  const rates = teacherRates(currency)
+  const money = currency === 'USD' ? usd : inr
+  const { band1, bandMax } = TEACHER_PRICING
   return [
-    ...PLANS.map((p) => ({
-      name: p.name,
-      price: planPrice(p, currency),
-      period: '/year',
-      doneForYou: planPrice(p, currency, 'done_for_you'),
-      tagline: p.sections,
-      highlights: EVERY_PLAN,
-      highlighted: p.id === 'standard',
-      ctaLabel: 'Start free trial',
-    })),
     {
-      name: LARGE.name,
-      price: largeBase(currency),
-      period: '/year',
-      pricePrefix: 'From ',
-      priceNote: `+ ${largePerSection(currency)} a year for each section above ${LARGE.from}`,
-      doneForYouText: 'Done for you: quoted',
-      tagline: LARGE.sections,
-      highlights: [...EVERY_PLAN, 'Several schools in one account'],
+      name: PLANS[0].name,
+      price: rates.first,
+      period: 'per teacher / year',
+      priceNote: `Up to ${band1} teachers. At least ${rates.minimum} a year.`,
+      tagline: PLANS[0].teachers,
+      highlights: EVERY_PLAN,
       highlighted: false,
-      ctaLabel: 'Get in touch',
+      ctaLabel: 'Start free trial',
+    },
+    {
+      name: PLANS[1].name,
+      price: rates.after,
+      period: 'per teacher / year',
+      priceNote: `For teachers ${band1 + 1} to ${bandMax}. Your first ${band1} stay at ${rates.first}, so ${bandMax} teachers is ${money(teacherPrice(bandMax, currency))} a year.`,
+      tagline: PLANS[1].teachers,
+      highlights: EVERY_PLAN,
+      highlighted: true,
+      ctaLabel: 'Start free trial',
+    },
+    {
+      name: CUSTOM.name,
+      price: 'Let’s talk',
+      priceNote: 'Priced for your school or group.',
+      tagline: CUSTOM.teachers,
+      highlights: [...EVERY_PLAN, 'Several schools in one account', 'Setup done for you, quoted'],
+      highlighted: false,
+      ctaLabel: 'Contact us',
       href: '/contact',
     },
   ]
@@ -73,11 +75,11 @@ const fadeUp = {
 export const BILLING_FAQS = [
   {
     q: 'How do I pick a plan?',
-    a: `By the number of sections in your school (each class division, like 6A or 6B, is a section). Starter is up to 30, Standard 31 to 50, Plus 51 to 80. Over 80, or several schools in a group, the ${LARGE.name} plan is ₹${LARGE.base.toLocaleString('en-IN')} plus ₹${LARGE.perSection} a year for each section above ${LARGE.from}. Every plan has every feature.`,
+    a: `By the number of teachers. The first 50 are ₹160 each a year and teachers 51 to 150 are ₹120 each, with a minimum of ₹5,000 a year. So 30 teachers is ₹5,000, 80 is ₹11,600 and 150 is ₹20,000. More than 150, or several schools, is the Custom plan. Every plan has every feature.`,
   },
   {
-    q: 'What is “Done for you”?',
-    a: `${DONE_FOR_YOU} You send us your staff and allotment sheets; we do the rest and hand you a working timetable.`,
+    q: 'Can you set it up for us?',
+    a: `${SETUP_FOR_YOU} You send us your staff and allotment sheets; we do the rest and hand you a working timetable.`,
   },
   {
     q: 'Does the price include GST?',
@@ -93,7 +95,7 @@ export const BILLING_FAQS = [
   },
   {
     q: 'Can I change plans later?',
-    a: 'Yes. If your school grows past your plan’s sections, move up to the next plan at any time from Settings > Plan & billing.',
+    a: 'Yes. If your school hires more teachers than you paid for, at any time from Settings > Plan & billing.',
   },
   {
     q: 'What happens when my year ends?',
@@ -107,7 +109,7 @@ export function billingFaqs(currency) {
   const [, ...rest] = BILLING_FAQS
   const pick = {
     q: 'How do I pick a plan?',
-    a: `By the number of sections in your school (each class division, like 6A or 6B, is a section). Starter is up to 30, Standard 31 to 50, Plus 51 to 80. Over 80, or several schools in a group, the ${LARGE.name} plan is ${largeBase('USD')} plus ${largePerSection('USD')} a year for each section above ${LARGE.from}. Every plan has every feature.`,
+    a: `By the number of teachers. The first 50 are $3 each a year and teachers 51 to 150 are $2 each, with a minimum of $75 a year. So 80 teachers is $210 and 150 is $350. More than 150, or several schools, is the Custom plan. Every plan has every feature.`,
   }
   const abroad = {
     q: 'We’re outside India. How do we pay?',
@@ -176,7 +178,7 @@ function PricingCard({ tier, onGetStarted, delay }) {
       <div className="flex items-center gap-2.5">
         <p className="text-lg font-semibold text-neutral-900">{tier.name}</p>
         {tier.highlighted && (
-          <span className="rounded-full bg-neutral-900 px-2.5 py-0.5 text-[11px] font-medium text-white">Mid-size schools</span>
+          <span className="rounded-full bg-neutral-900 px-2.5 py-0.5 text-[11px] font-medium text-white">Most schools</span>
         )}
       </div>
       <p className="mt-1 text-sm text-neutral-600">{tier.tagline}</p>
@@ -187,12 +189,6 @@ function PricingCard({ tier, onGetStarted, delay }) {
         {tier.period && <span className="ml-1 text-sm text-neutral-500">{tier.period}</span>}
       </p>
       {tier.priceNote && <p className="mt-1 text-xs text-neutral-500">{tier.priceNote}</p>}
-      <p className="mt-2 rounded-md bg-neutral-100 px-3 py-2 text-sm text-neutral-700">
-        {tier.doneForYou
-          ? <>Done for you: <strong>{tier.doneForYou}</strong> <span className="text-neutral-500">first year, setup included</span></>
-          : tier.doneForYouText}
-      </p>
-
       <button
         onClick={() => (tier.href ? window.location.assign(tier.href) : onGetStarted())}
         className={`mt-6 rounded-md px-5 py-2.5 text-sm font-medium ${
@@ -216,6 +212,61 @@ function PricingCard({ tier, onGetStarted, delay }) {
   )
 }
 
+function TeacherCalculator({ currency }) {
+  const [teachers, setTeachers] = useState(60)
+  const money = currency === 'USD' ? usd : inr
+  const n = Math.max(0, Math.floor(Number(teachers) || 0))
+  const plan = n > 0 ? planForTeachers(n) : null
+  return (
+    <div className="mt-12 rounded-2xl border border-neutral-200 p-8">
+      <h2 className="text-xl font-semibold tracking-tight text-neutral-900">What will it cost for your school?</h2>
+      <div className="mt-5 flex flex-wrap items-end gap-6">
+        <label className="flex flex-col gap-1 text-sm text-neutral-600">
+          Number of teachers
+          <input
+            type="number"
+            min="1"
+            inputMode="numeric"
+            value={teachers}
+            onChange={(e) => setTeachers(e.target.value)}
+            className="w-36 rounded-md border border-neutral-300 px-3 py-2 text-base text-neutral-900 focus:border-neutral-900 focus:outline-none"
+          />
+        </label>
+        <p aria-live="polite" className="text-neutral-900">
+          {plan === null ? (
+            <span className="text-neutral-500">Enter how many teachers you have.</span>
+          ) : plan.id === 'business' ? (
+            <span className="text-lg font-medium">That’s a Custom plan. <a className="underline" href="/contact">Contact us</a> for a quote.</span>
+          ) : (
+            <>
+              <span className="text-3xl font-semibold tracking-tight">{money(teacherPrice(n, currency))}</span>
+              <span className="ml-1 text-sm text-neutral-500">a year · {plan.name} plan</span>
+            </>
+          )}
+        </p>
+      </div>
+      <table className="mt-6 w-full max-w-xl text-sm">
+        <thead>
+          <tr className="border-b border-neutral-200 text-left text-neutral-500">
+            <th className="py-2 font-medium">Teachers</th>
+            <th className="py-2 font-medium">Per year</th>
+            <th className="py-2 font-medium">Per teacher</th>
+          </tr>
+        </thead>
+        <tbody>
+          {EXAMPLE_TEACHERS.map((t) => (
+            <tr key={t} className="border-b border-neutral-100">
+              <td className="py-2">{t}</td>
+              <td className="py-2">{money(teacherPrice(t, currency))}</td>
+              <td className="py-2 text-neutral-600">{money(Math.round(teacherPrice(t, currency) / t))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 export default function PricingPage({ onBack, onGetStarted }) {
   const [currency, setCurrencyState] = useState(detectCurrency)
   const [openFaq, setOpenFaq] = useState(0)
@@ -236,10 +287,9 @@ export default function PricingPage({ onBack, onGetStarted }) {
             Find the plan that works for your school
           </h1>
           <p className="mt-4 max-w-2xl text-neutral-600">
-            Priced by the number of sections in your school. Every plan has{' '}
+            Priced by the number of teachers in your school. Every plan has{' '}
             <strong className="text-neutral-800">every feature</strong>,{' '}
-            <strong className="text-neutral-800">unlimited people and AI</strong>, and clean exports. Choose{' '}
-            <strong className="text-neutral-800">Done for you</strong> and we set it all up.
+            <strong className="text-neutral-800">unlimited people and AI</strong>, and clean exports.
           </p>
           <p className="mt-2 text-sm text-neutral-500">Start with a 14-day free trial, everything unlocked, no card needed. Prices are per year.</p>
 
@@ -262,11 +312,13 @@ export default function PricingPage({ onBack, onGetStarted }) {
           )}
         </motion.div>
 
-        <div className="mt-10 grid gap-6 md:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-10 grid gap-6 md:grid-cols-3">
           {tiers.map((tier, i) => (
             <PricingCard key={tier.name} tier={tier} onGetStarted={onGetStarted} delay={i * 0.08} />
           ))}
         </div>
+
+        <TeacherCalculator currency={currency} />
 
         <motion.div
           initial="hidden"
@@ -297,7 +349,7 @@ export default function PricingPage({ onBack, onGetStarted }) {
           transition={{ duration: 0.5 }}
           className="mt-16 flex flex-col items-start justify-between gap-4 rounded-xl border border-neutral-200 px-8 py-8 md:flex-row md:items-center"
         >
-          <p className="text-lg font-medium text-neutral-900">More than 80 sections, or running several schools?</p>
+          <p className="text-lg font-medium text-neutral-900">More than 150 teachers, several schools, or want us to set it up?</p>
           <button
             onClick={() => window.location.assign('/contact')}
             className="rounded-md bg-neutral-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-neutral-700"

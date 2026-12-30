@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from 'framer-motion'
-import { EVERY_PLAN, LARGE, PLANS, inr } from '../lib/plans'
+import { CUSTOM, EVERY_PLAN, PLANS, teacherRates } from '../lib/plans'
 import { Fragment, useEffect, useState } from 'react'
 import shishyaPublicSchoolPhoto from '../assets/shishya-public-school.png'
 import shishyaPublicSchoolGatePhoto from '../assets/shishya-public-school-gate.png'
@@ -37,15 +37,9 @@ import SiteFooter from './SiteFooter'
 // Not shown right now (see the note in the page below); kept in step with
 // the real plans in src/lib/plans.js so it's correct if it comes back.
 const PRICING_TIERS = [
-  ...PLANS.map((p) => ({
-    name: p.name,
-    price: inr(p.price),
-    period: '/year',
-    tagline: p.sections,
-    features: EVERY_PLAN,
-    highlighted: p.id === 'standard',
-  })),
-  { name: LARGE.name, price: `From ${inr(LARGE.base)}`, period: '/year', tagline: LARGE.sections, features: EVERY_PLAN, highlighted: false },
+  { name: PLANS[0].name, price: teacherRates().first, period: 'per teacher / year', tagline: PLANS[0].teachers, features: EVERY_PLAN, highlighted: false },
+  { name: PLANS[1].name, price: teacherRates().after, period: 'per teacher / year', tagline: PLANS[1].teachers, features: EVERY_PLAN, highlighted: true },
+  { name: CUSTOM.name, price: 'Let’s talk', period: '', tagline: CUSTOM.teachers, features: EVERY_PLAN, highlighted: false },
 ]
 
 const TESTIMONIALS = [

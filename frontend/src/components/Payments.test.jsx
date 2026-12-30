@@ -16,10 +16,10 @@ vi.mock('../hooks/useEntitlements', () => ({ useEntitlements: () => ({ data: ent
 
 const FREE = {
   plan: 'free', paid_plan: null, status: 'free', plan_valid_until: null, grace_ends_at: null,
-  limits: { max_sections: 5, max_members: 1, ai_actions_per_month: 10, clean_exports: false },
-  usage: { sections: 5, members: 1, ai_actions_this_month: 3 },
+  limits: { max_sections: 5, max_teachers: null, max_members: 1, ai_actions_per_month: 10, clean_exports: false },
+  usage: { sections: 5, teachers: 5, members: 1, ai_actions_this_month: 3 },
   pro_price_inr: 4999,
-  suggested_plan: 'starter',
+  suggested_plan: 'essential',
 }
 
 import { api } from '../api'
@@ -35,13 +35,13 @@ describe('BillingSection', () => {
     api.createPaymentOrder.mockReset()
   })
 
-  it('creates an order with only school, plan and phone, then opens checkout with the session id', async () => {
+  it('creates an order with only school, teachers and phone, then opens checkout with the session id', async () => {
     api.createPaymentOrder.mockResolvedValue({ order_id: 'tz_7_abc', payment_session_id: 'session_1' })
     checkout.mockResolvedValue({})
     render(<BillingSection school={school} isAdmin />)
     fireEvent.click(screen.getByRole('button', { name: /pay now/i }))
     await waitFor(() => expect(checkout).toHaveBeenCalled())
-    expect(api.createPaymentOrder).toHaveBeenCalledWith({ school_id: 7, phone: '9876543210', plan: 'starter', service: 'software' })
+    expect(api.createPaymentOrder).toHaveBeenCalledWith({ school_id: 7, phone: '9876543210', teachers: 5, service: 'software' })
     expect(checkout).toHaveBeenCalledWith({ paymentSessionId: 'session_1', redirectTarget: '_self' })
   })
 
@@ -66,46 +66,51 @@ describe('BillingSection', () => {
   })
 
   it('renews the plan the school is on', () => {
-    entitlements.current = { ...FREE, plan: 'standard', paid_plan: 'standard', status: 'active', plan_valid_until: '2099-01-01T00:00:00',
-      suggested_plan: 'standard', usage: { ...FREE.usage, sections: 40 },
-      limits: { ...FREE.limits, max_sections: 50, ai_actions_per_month: null } }
+    entitlements.current = { ...FREE, plan: 'growth', paid_plan: 'growth', status: 'active', plan_valid_until: '2099-01-01T00:00:00',
+      suggested_plan: 'growth', usage: { ...FREE.usage, teachers: 70 },
+      limits: { ...FREE.limits, max_teachers: 80, ai_actions_per_month: null } }
     render(<BillingSection school={school} isAdmin />)
-    expect(screen.getByText('Standard', { selector: 'p.text-lg' })).toBeInTheDocument()
+    expect(screen.getByText('Growth', { selector: 'p.text-lg' })).toBeInTheDocument()
     expect(screen.getByText(/renew for a year/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Renew now · Standard · ₹14,999' })).toBeInTheDocument()
-    // Starter is too small for 40 sections.
-    expect(screen.getAllByRole('radio')[0]).toBeDisabled()
+    // Renews the 80 teachers it paid for: 50 x 160 + 30 x 120.
+    expect(screen.getByRole('button', { name: 'Renew now · Growth · 80 teachers · ₹11,600' })).toBeInTheDocument()
   })
 
-  it('offers done for you at its price', async () => {
+  it('prices the teacher count typed, and sends it', async () => {
     api.createPaymentOrder.mockResolvedValue({ order_id: 'tz_1', payment_session_id: 'session_1' })
     render(<BillingSection school={school} isAdmin />)
-    fireEvent.click(screen.getByLabelText(/Done for you · ₹26,999/))
-    expect(screen.getByText(/We set it up for you/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Pay now · Standard, done for you · ₹26,999' }))
-    await waitFor(() => expect(api.createPaymentOrder).toHaveBeenCalledWith({ school_id: 7, phone: '9876543210', plan: 'standard', service: 'done_for_you' }))
+    fireEvent.change(screen.getByLabelText('Number of teachers'), { target: { value: '60' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Pay now · Growth · 60 teachers · ₹9,200' }))
+    await waitFor(() => expect(api.createPaymentOrder).toHaveBeenCalledWith({ school_id: 7, phone: '9876543210', teachers: 60, service: 'software' }))
+  })
+
+  it('will not cover fewer teachers than the school already has', () => {
+    render(<BillingSection school={school} isAdmin />)
+    fireEvent.change(screen.getByLabelText('Number of teachers'), { target: { value: '3' } })
+    expect(screen.getByText(/already has 5 teachers/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /pay now/i })).toBeDisabled()
   })
 
   it('outside India shows dollar prices and asks for an invoice instead of checkout', () => {
     window.localStorage.setItem('timetablz.currency', 'USD')
     render(<BillingSection school={school} isAdmin />)
-    expect(screen.getByLabelText(/Software · \$149\/year/)).toBeInTheDocument()
-    const link = screen.getByRole('link', { name: /request an invoice · starter · \$149/i })
+    const link = screen.getByRole('link', { name: /request an invoice · essential · 5 teachers · \$75/i })
     expect(link.getAttribute('href')).toMatch(/^mailto:support@rivelletimetables\.com/)
     expect(screen.queryByRole('button', { name: /pay now/i })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /pay in rupees/i }))
-    expect(screen.getByRole('button', { name: /pay now · starter · ₹9,999/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /pay now · essential · 5 teachers · ₹5,000/i })).toBeInTheDocument()
   })
 
-  it('sends a school bigger than Plus to the Large / Group plan', () => {
-    entitlements.current = { ...FREE, suggested_plan: 'business', usage: { ...FREE.usage, sections: 95 } }
+  it('sends more than 150 teachers to the Custom plan', () => {
+    entitlements.current = { ...FREE, suggested_plan: 'business', usage: { ...FREE.usage, teachers: 200 } }
     render(<BillingSection school={school} isAdmin />)
-    expect(screen.getByText(/95 sections, more than the Plus plan’s 80/)).toBeInTheDocument()
+    expect(screen.getByText(/Online checkout covers up to 150 teachers/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /pay now/i })).not.toBeInTheDocument()
   })
 
   it('shows usage against the plan limits', () => {
     render(<BillingSection school={school} isAdmin />)
+    expect(screen.getByText('Teachers')).toBeInTheDocument()
     expect(screen.getByText('Sections')).toBeInTheDocument()
     expect(screen.getByText('5 / 5')).toBeInTheDocument()
     expect(screen.getByText('3 / 10')).toBeInTheDocument()
@@ -129,11 +134,11 @@ describe('BillingSection', () => {
     await waitFor(() => expect(api.createPaymentOrder).toHaveBeenCalledWith(expect.objectContaining({ school_id: 7, phone: '9876543210', offer_id: 42 })))
   })
 
-  it('does not offer checkout to a Large / Group school', () => {
+  it('does not offer checkout to a Custom school', () => {
     entitlements.current = { ...FREE, plan: 'business', paid_plan: 'business', status: 'active' }
     render(<BillingSection school={school} isAdmin />)
     expect(screen.queryByRole('button', { name: /pay now/i })).not.toBeInTheDocument()
-    expect(screen.getByText(/Large \/ Group plan/i)).toBeInTheDocument()
+    expect(screen.getByText(/Custom plan/i)).toBeInTheDocument()
   })
 })
 

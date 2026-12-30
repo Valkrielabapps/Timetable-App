@@ -75,6 +75,7 @@ def create_teacher(payload: TeacherCreate, db: Session = Depends(get_db), curren
     require_school_access(db, current_user, payload.school_id, min_role="admin")
     require_in_school(db, Subject, payload.qualified_subject_ids, payload.school_id, "Subject")
     require_in_school(db, Period, payload.unavailable_period_ids, payload.school_id, "Period")
+    plans.require_teacher_capacity(db, db.get(School, payload.school_id))
     teacher = Teacher(**payload.model_dump())
     db.add(teacher)
     db.commit()
@@ -217,7 +218,9 @@ async def bulk_import_teachers(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     new_subjects = add_missing_subjects(db, school_id, rows)
-    result = import_teachers(db, school_id, rows)
+    school = db.get(School, school_id)
+    result = import_teachers(db, school_id, rows, max_new=plans.teachers_remaining(db, school),
+                             limit_message=plans.teachers_limit_message(school))
     return BulkImportOut(created=result.created, updated=result.updated, errors=result.errors,
                          sheet=info["sheet"], read_as=info["read_as"], matched=info["matched"],
                          new_subjects=new_subjects)
@@ -258,7 +261,9 @@ def commit_teachers_import(
     require_school_access(db, current_user, school_id, min_role="admin")
     rows, skipped = _clean_teacher_rows(payload.rows)
     new_subjects = add_missing_subjects(db, school_id, rows)
-    result = import_teachers(db, school_id, rows)
+    school = db.get(School, school_id)
+    result = import_teachers(db, school_id, rows, max_new=plans.teachers_remaining(db, school),
+                             limit_message=plans.teachers_limit_message(school))
     result.errors = skipped + result.errors
     # The short forms its answers confirmed, never asked about again.
     if payload.remember:

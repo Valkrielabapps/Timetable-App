@@ -19,12 +19,11 @@ Rivelle is a good fit for a school that builds its timetable by hand or in a spr
 
 ## Pricing (Indian Rupees)
 
-Priced by the number of sections, per school per year. Every plan has every feature, unlimited people and AI, and clean PDF and Excel exports. Every school starts with a 14-day free trial, everything unlocked, no card needed.
+Priced by the number of teachers, per school per year. Every plan has every feature, unlimited people and AI, and clean PDF and Excel exports. Every school starts with a 14-day free trial, everything unlocked, no card needed.
 
-- Starter: up to 30 sections, ₹9,999 a year (done for you, first year with setup: ₹17,999).
-- Standard: 31 to 50 sections, ₹14,999 a year (done for you: ₹26,999).
-- Plus: 51 to 80 sections, ₹19,999 a year (done for you: ₹34,999).
-- Large / Group: more than 80 sections or several schools, ₹19,999 + ₹250 a year per section above 80; done for you quoted.
+- Essential: up to 50 teachers, ₹160 per teacher a year.
+- Growth: 51 to 150 teachers; the first 50 at ₹160 and the rest at ₹120 per teacher a year. Minimum ₹5,000 a year (30 teachers is ₹5,000, 80 is ₹11,600, 150 is ₹20,000).
+- Custom: more than 150 teachers or several schools; priced for the school, contact us. Setup done for you is quoted.
 
 ## Links
 
